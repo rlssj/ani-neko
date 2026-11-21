@@ -281,6 +281,22 @@ No aloja contenido propio.
 
 ---
 
+## 🧠 Qué aprendí
+
+* Sacar datos de una web desde Bash (búsqueda, episodios y servidores de vídeo) y reaccionar cuando un servidor falla pasando al siguiente.
+* Hacer un instalador que detecta la distribución de Linux y usa su gestor de paquetes.
+* Publicar una herramienta en Homebrew con un *tap* y una fórmula propios.
+* Guardar el historial para seguir donde lo dejaste.
+
+---
+
+## 🛠️ Qué mejoraría
+
+* Pruebas automáticas del instalador en cada distribución con GitHub Actions.
+* Añadir más fuentes además de AnimeAV1 por si una deja de funcionar.
+
+---
+
 ## 🙏 Créditos
 
 * Fuente de datos: [AnimeAV1](https://animeav1.com)

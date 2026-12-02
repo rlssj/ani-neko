@@ -178,17 +178,10 @@ brew uninstall ani-neko       # macOS
 
 ani-neko es solo una interfaz de terminal para webs de streaming: no aloja ni distribuye contenido. Los datos salen de [AnimeAV1](https://animeav1.com).
 
-## Qué aprendí
+## Hoja de ruta
 
-- Sacar datos de una web desde Bash (búsqueda, episodios y servidores de vídeo) y pasar al siguiente servidor cuando uno falla.
-- Hacer un instalador que detecta la distribución de Linux y usa su gestor de paquetes.
-- Publicar una herramienta en Homebrew con un *tap* y una fórmula propios.
-- Guardar el historial para seguir donde lo dejaste.
-
-## Qué mejoraría
-
-- Pruebas automáticas del instalador en cada distribución con GitHub Actions.
-- Más fuentes además de AnimeAV1 por si una deja de funcionar.
+- [ ] Probar el instalador en cada distribución con GitHub Actions.
+- [ ] Más fuentes además de AnimeAV1, por si una deja de funcionar.
 
 ## Créditos
 

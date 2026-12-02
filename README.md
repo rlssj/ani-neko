@@ -57,12 +57,11 @@ sudo apt install curl fzf python3 mpv jq grep sed
 
 </details><details><summary>Fedora / RHEL / CentOS</summary>
 
-Fedora no incluye `mpv` en sus repos oficiales; habilita **RPM Fusion free**
-primero:
+Fedora ya trae `mpv` en sus repos (probado en Fedora 41). En RHEL o CentOS
+necesitas antes EPEL y RPM Fusion.
 
 ```sh
-sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install curl fzf python3 mpv jq grep sed
+sudo dnf install curl fzf python3 mpv jq grep sed gawk
 ```
 
 </details><details><summary>Arch Linux / Manjaro / EndeavourOS</summary>
@@ -85,7 +84,7 @@ sudo zypper install curl fzf python3 mpv jq grep sed
 </details><details><summary>Alpine Linux</summary>
 
 ```sh
-sudo apk add curl fzf python3 mpv jq grep sed bash
+sudo apk add curl fzf python3 mpv jq grep sed gawk bash
 ```
 
 </details><details><summary>Void Linux</summary>
@@ -108,28 +107,23 @@ nix-env -iA nixpkgs.curl nixpkgs.fzf nixpkgs.python3 nixpkgs.mpv nixpkgs.jq nixp
 
 </details></details><details><summary><b>Windows (WSL)</b></summary>
 
-```sh
-wsl --install
-```
+1. Abre **PowerShell como administrador**, instala WSL con Ubuntu y reinicia:
 
-Reinicia y luego, dentro de Ubuntu:
+   ```powershell
+   wsl --install
+   ```
 
-```sh
-cd ~/
-git clone https://github.com/rlssj/ani-neko.git
-cd ani-neko
-chmod +x install.sh
-./install.sh
-```
+2. Abre **Ubuntu** desde el menú Inicio, crea tu usuario y ejecuta el instalador:
 
-#### Nota sobre mpv
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/rlssj/ani-neko/main/install.sh | bash
+   ```
 
-Descarga mpv desde su [página oficial](https://mpv.io/installation/) y añádelo
-al PATH de Windows. Después:
+3. Cierra Ubuntu, ábrelo otra vez y escribe `ani-neko`.
 
-```sh
-wsl ani-neko
-```
+El vídeo se abre con el mpv de Ubuntu, que en Windows 11 sale como una ventana normal (WSLg). Si prefieres el mpv de Windows, instálalo, añádelo al PATH de Windows y ani-neko usará `mpv.exe` solo.
+
+Desde PowerShell, sin abrir Ubuntu: `wsl -e bash -lc ani-neko`. Con `wsl ani-neko` a secas no encuentra el comando, porque esa shell no carga tu PATH.
 
 </details>
 

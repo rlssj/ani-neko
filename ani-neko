@@ -1,6 +1,6 @@
 #!/bin/bash
 
-VERSION="4.0.0"
+VERSION="4.0.1"
 
 CONTINUE=0
 progress="00:00:00"
@@ -429,6 +429,8 @@ if [ "$(detect_env)" == "macos" ]; then
     fi
 elif [ "$(detect_env)" == "linux" ]; then
     check_dependencies mpv
+elif [ "$(detect_env)" == "wsl" ] && ! command -v mpv.exe >/dev/null 2>&1; then
+    check_dependencies mpv
 fi
 
 urlo="https://raw.githubusercontent.com/rlssj/ani-neko/refs/heads/main/ani-neko"
@@ -449,7 +451,15 @@ elif [ "$update" != "$(cat "$ARCHIVO")" ]; then
     echo -n -e "${CYAN}Hay una actualizacion disponible se recomienda actualizar para garantizar que el script funcione correctamente (y/n) ${NC}"
     read ele
     if [ "$ele" == "y" ]; then
-        diff -u "$ARCHIVO" <(echo "$update") | sudo patch "$ARCHIVO" > /dev/null 2>&1 && echo -e "${CYAN}El script ha sido actualizado${NC}" || echo -e "${RED}Ha ocurrido un error mientras se actualizaba el script${NC}"
+        # Se reescribe el script entero (sin depender de patch); sudo solo si hace falta.
+        nuevo="$(mktemp)"
+        printf '%s\n' "$update" > "$nuevo"
+        if { [ -w "$ARCHIVO" ] && install -m 755 "$nuevo" "$ARCHIVO"; } || sudo install -m 755 "$nuevo" "$ARCHIVO"; then
+            echo -e "${CYAN}El script ha sido actualizado${NC}"
+        else
+            echo -e "${RED}Ha ocurrido un error mientras se actualizaba el script${NC}"
+        fi
+        rm -f "$nuevo"
         exit 0
     fi
 else
@@ -577,10 +587,18 @@ case "$ENV" in
         fi
         ;;
     wsl)
+        # mpv.exe de Windows si está en el PATH; si no, el mpv de Linux
+        # (en Windows 11 se ve con WSLg).
         if command -v mpv.exe >/dev/null 2>&1; then
-            pos=$(mpv.exe --start="$progress" --referrer="$referrer" "${extra_headers[@]}" "${extra_subs[@]}" "${extra_opts[@]}" --msg-level=ffmpeg=no --force-media-title="$titulo_elegido-$ep" "$src_contenido" | grep -oE 'AV: [0-9]{2}:[0-9]{2}:[0-9]{2}' | tail -n 1 | sed 's/AV: //g' 2>&1)
+            player=mpv.exe
+        elif command -v mpv >/dev/null 2>&1; then
+            player=mpv
         else
-            echo "mpv.exe no encontrado en Windows PATH"
+            player=""
+            echo -e "${RED}No se encontro mpv.${NC} Instala mpv en Ubuntu (${GREEN}sudo apt install mpv${NC}) o mpv.exe en Windows."
+        fi
+        if [ -n "$player" ]; then
+            pos=$("$player" --start="$progress" --referrer="$referrer" "${extra_headers[@]}" "${extra_subs[@]}" "${extra_opts[@]}" --msg-level=ffmpeg=no --force-media-title="$titulo_elegido-$ep" "$src_contenido" | grep -oE 'AV: [0-9]{2}:[0-9]{2}:[0-9]{2}' | tail -n 1 | sed 's/AV: //g' 2>&1)
         fi
         ;;
     termux)

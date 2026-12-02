@@ -1,65 +1,36 @@
-# ani-neko 🐱
+<p align="center">
+  <img src="docs/banner.png" alt="ani-neko: anime con subtítulos en español desde la terminal" width="100%">
+</p>
 
-Ver anime en español desde la terminal
+<p align="center">
+  <a href="https://github.com/rlssj/ani-neko/releases"><img src="https://img.shields.io/github/v/release/rlssj/ani-neko?style=flat-square&color=cba6f7" alt="versión"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/rlssj/ani-neko?style=flat-square&color=a6e3a1" alt="Licencia MIT"></a>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20WSL-1e1e2e?style=flat-square" alt="macOS, Linux y WSL">
+  <img src="https://img.shields.io/badge/bash-fzf%20%2B%20mpv-1e1e2e?style=flat-square&logo=gnubash&logoColor=white" alt="bash con fzf y mpv">
+</p>
 
-Watch anime from your terminal (Spanish subtitles)
+<p align="center">
+  <a href="#instalación">Instalación</a> ·
+  <a href="#uso">Uso</a> ·
+  <a href="#qué-hace">Qué hace</a> ·
+  <a href="README.en.md">English</a>
+</p>
 
-CLI tool powered by **mpv/IINA + fzf**, usando [AnimeAV1](https://animeav1.com)
+**ani-neko** busca un anime, te deja elegir temporada y episodio con fzf y lo abre en mpv o IINA, siempre en japonés con subtítulos en español. Recuerda el episodio y el minuto en el que lo dejaste, así que mañana sigues con `ani-neko -c`.
 
-⚡ Rápido | 🎯 Sin anuncios | 🖥️ Ligero | ❤️ Open Source
+<p align="center">
+  <img src="docs/demo.gif" alt="Demo: se busca frieren, se elige la primera temporada y el episodio 4" width="100%">
+</p>
 
-> Inspirado en [ani-cli](https://github.com/pystardust/ani-cli) y [ani-cli-mx](https://github.com/Gildedboy/ani-cli-mx)
+## Instalación
 
----
-
-**Busca, reproduce y continúa tus animes — todo desde la terminal.**
-
----
-
-![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-blue)
-![License](https://img.shields.io/github/license/rlssj/ani-neko)
-![Made with Bash](https://img.shields.io/badge/made%20with-bash-1f425f)
-![Uses mpv](https://img.shields.io/badge/player-mpv-orange)
-
----
-
-## ✨ Características
-
-* 🔍 Búsqueda de animes desde la terminal, con **menú numerado** (`1 Death Note`,
-  `2 Death Note: Rewrite`, ...) igual que ani-cli
-* 🎬 La búsqueda incluye **temporadas, secuelas y rewrites** de la franquicia
-* 📺 Reproducción directa con **mpv**
-* ⏭️ Navegación entre episodios (siguiente / anterior)
-* 💾 Guarda automáticamente el último episodio y el minuto
-* 🔄 Auto-actualización del script
-* ⚡ Interfaz interactiva con **fzf**
-* 🧠 Varios servidores con respaldo automático (HLS, Voe, MP4Upload, ...)
-* 🇯🇵 **Solo SUB**: audio siempre en japonés con subtítulos en español, nunca doblaje
-* 📦 Compatible con Linux, macOS (Homebrew + IINA) y Windows (WSL)
-
----
-
-## ⚡ Instalación
-
-### Instalación rápida (un solo comando)
+**Linux y WSL**, un solo comando. Detecta tu distribución, instala lo que falte y deja `ani-neko` en `~/.local/bin` (sin sudo):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rlssj/ani-neko/main/install.sh | bash
 ```
 
-El instalador detecta tu distribución, comprueba e instala las dependencias que
-falten y deja `ani-neko` disponible en el PATH (en `~/.local/bin`, sin necesidad
-de sudo).
-
-Después podrás usar:
-
-```bash
-ani-neko
-```
-
----
-
-### macOS (Homebrew)
+**macOS**, con Homebrew. Se reproduce con IINA y, si no está, con mpv:
 
 ```bash
 brew tap rlssj/ani-neko https://github.com/rlssj/ani-neko.git
@@ -67,17 +38,9 @@ brew trust rlssj/ani-neko
 brew install ani-neko && brew install --cask iina
 ```
 
-En macOS se reproduce con **IINA** (si no está, usa `mpv`; puedes forzarlo con
-`ANI_NEKO_PLAYER=mpv ani-neko`). Para actualizar: `brew upgrade ani-neko`.
+Para actualizar en macOS: `brew upgrade ani-neko`. En Linux el propio script avisa cuando hay versión nueva.
 
----
-
-### Instalación por distribución
-
-*Soporte de nivel 1: Linux*
-
-Si ya tienes las dependencias, el comando de arriba es suficiente. Estas
-instrucciones son para instalar todo a mano, distro por distro.
+Instalación a mano, distro por distro:
 
 <details><summary><b>Linux</b></summary>
 
@@ -170,11 +133,7 @@ wsl ani-neko
 
 </details>
 
----
-
-### Instalación desde el código fuente
-
-Cualquier Linux (incluidas Gentoo y NixOS):
+<details><summary><b>Desde el código fuente</b></summary>
 
 ```sh
 git clone https://github.com/rlssj/ani-neko.git
@@ -183,129 +142,64 @@ chmod +x install.sh
 ./install.sh
 ```
 
-Si tu distro no tiene uno de los gestores soportados (`apt-get`, `dnf`, `yum`,
-`pacman`, `zypper`, `apk`, `xbps-install`), instala las dependencias a mano y
-copia el script:
+Si tu distro no usa `apt-get`, `dnf`, `yum`, `pacman`, `zypper`, `apk` ni `xbps-install`, instala las dependencias a mano y copia el script:
 
 ```sh
 install -m 755 ani-neko ~/.local/bin/ani-neko
 ```
 
----
+</details>
 
-## 🖥️ Uso
-
-```bash
-ani-neko
-```
-
-O directamente:
+## Uso
 
 ```bash
-ani-neko death note
+ani-neko               # te pregunta qué anime buscar
+ani-neko death note    # busca directamente
+ani-neko -c            # sigue el último anime donde lo dejaste
 ```
 
-Continuar un anime donde lo dejaste:
+Después de cada episodio eliges **Siguiente**, **Retroceder** o **Atrás**. Para forzar mpv en macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
 
-```bash
-ani-neko -c
-```
+## Qué hace
 
----
+- **Menú numerado** con temporadas, secuelas y *rewrites* de la franquicia (`1 Death Note`, `2 Death Note: Rewrite`…), como ani-cli.
+- **Solo SUB**: audio japonés y subtítulos en español incrustados. Si un episodio solo existe doblado, no lo reproduce.
+- **Sigue donde lo dejaste**: guarda anime, episodio y minuto en `~/ani-es/history.json`.
+- **Varios servidores** (HLS, Voe, MP4Upload…) y, si uno falla, prueba el siguiente.
+- **Ligero**: un script de Bash con `curl`, `fzf`, `jq`, `python3`, `grep` y `sed`, más mpv o IINA para reproducir.
 
-## 🌐 Fuente
+Funciona en Debian, Ubuntu, Mint, Pop!_OS, Fedora, RHEL, CentOS, Arch, Manjaro, EndeavourOS, openSUSE, Alpine, Void, Gentoo, NixOS, macOS y Windows con WSL.
 
-Todo sale de **AnimeAV1**, siempre en **SUB** (audio japonés, subtítulos en
-español incrustados). Si un episodio solo existe doblado, no se reproduce.
-
----
-
-## 📦 Compatibilidad
-
-Funciona en:
-
-* Debian / Ubuntu / Mint / Pop!_OS
-* Fedora / RHEL / CentOS
-* Arch Linux / Manjaro / EndeavourOS
-* openSUSE Leap / Tumbleweed
-* Alpine Linux
-* Void Linux
-* Gentoo
-* NixOS / Nix
-* macOS (Homebrew)
-* Windows (WSL)
-
-Gestores soportados: `apt-get`, `dnf`, `yum`, `pacman`, `zypper`, `apk`, `xbps-install`.
-
----
-
-## 🔧 Dependencias
-
-* `python3`
-* `mpv` (Linux/WSL) o `IINA` (macOS)
-* `fzf`
-* `curl`
-* `jq`
-* `grep`
-* `sed`
-
-El instalador se encarga de todo automáticamente.
-
----
-
-## 💾 Historial
-
-El script guarda automáticamente:
-
-* Último anime visto
-* Último episodio
-* El minuto en el que lo dejaste
-
-en `~/ani-es/history.json`.
-
----
-
-## ❌ Desinstalar
+<details>
+<summary><b>Desinstalar</b></summary>
 
 ```bash
 ./uninstall.sh                # Linux / WSL
 brew uninstall ani-neko       # macOS
 ```
 
----
+</details>
 
-## ⚠️ Nota
+## Aviso
 
-Este proyecto es solo una interfaz CLI para interactuar con sitios de streaming.
-No aloja contenido propio.
+ani-neko es solo una interfaz de terminal para webs de streaming: no aloja ni distribuye contenido. Los datos salen de [AnimeAV1](https://animeav1.com).
 
----
+## Qué aprendí
 
-## 🧠 Qué aprendí
+- Sacar datos de una web desde Bash (búsqueda, episodios y servidores de vídeo) y pasar al siguiente servidor cuando uno falla.
+- Hacer un instalador que detecta la distribución de Linux y usa su gestor de paquetes.
+- Publicar una herramienta en Homebrew con un *tap* y una fórmula propios.
+- Guardar el historial para seguir donde lo dejaste.
 
-* Sacar datos de una web desde Bash (búsqueda, episodios y servidores de vídeo) y reaccionar cuando un servidor falla pasando al siguiente.
-* Hacer un instalador que detecta la distribución de Linux y usa su gestor de paquetes.
-* Publicar una herramienta en Homebrew con un *tap* y una fórmula propios.
-* Guardar el historial para seguir donde lo dejaste.
+## Qué mejoraría
 
----
+- Pruebas automáticas del instalador en cada distribución con GitHub Actions.
+- Más fuentes además de AnimeAV1 por si una deja de funcionar.
 
-## 🛠️ Qué mejoraría
+## Créditos
 
-* Pruebas automáticas del instalador en cada distribución con GitHub Actions.
-* Añadir más fuentes además de AnimeAV1 por si una deja de funcionar.
+- Inspirado en [ani-cli](https://github.com/pystardust/ani-cli) de pystardust y en [ani-cli-mx](https://github.com/Gildedboy/ani-cli-mx).
+- Basado originalmente en [ani-es](https://github.com/Zhuchii/ani-es) de Zhuchii.
+- La demo se graba con [vhs](https://github.com/charmbracelet/vhs): `vhs docs/demo.tape`.
 
----
-
-## 🙏 Créditos
-
-* Fuente de datos: [AnimeAV1](https://animeav1.com)
-* Inspirado en [ani-cli](https://github.com/pystardust/ani-cli) de pystardust
-  y [ani-cli-mx](https://github.com/Gildedboy/ani-cli-mx)
-* Basado originalmente en [ani-es](https://github.com/Zhuchii/ani-es) de Zhuchii
-
----
-
-## ⭐ Apoya el proyecto
-
-Si te gusta el proyecto, dale una estrella ⭐
+¿Quieres ayudar? Mira [CONTRIBUTING.md](CONTRIBUTING.md). Y si ani-neko te ha servido, una ⭐ ayuda a que lo encuentre más gente.

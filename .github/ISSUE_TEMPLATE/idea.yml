@@ -1,0 +1,10 @@
+name: Idea
+description: Algo que te gustaría que hiciese ani-neko
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Qué propones y para qué te serviría
+    validations:
+      required: true

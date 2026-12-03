@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Instalador de ani-neko
+# Instalador de ani-neko (Linux y WSL)
 #   curl -fsSL https://raw.githubusercontent.com/rlssj/ani-neko/main/install.sh | bash
 #
 # Todo va dentro de main() y se llama en la última línea: con "curl | bash",
@@ -10,11 +10,14 @@
 set -e
 
 REPO_RAW="https://raw.githubusercontent.com/rlssj/ani-neko/main"
-SCRIPT_NAME="ani-neko"
 DEPS=(curl fzf grep sed awk python3 mpv jq)
 
 # Algunos gestores de paquetes (apk, xbps) viven en /sbin, fuera del PATH de usuario.
 PATH="$PATH:/usr/sbin:/sbin"
+
+# sudo solo si no somos root (en Alpine o en un contenedor puede no haber sudo).
+SUDO=""
+[ "$(id -u)" -eq 0 ] || SUDO=sudo
 
 info() { printf '\033[0;36m%s\033[0m\n' "$*"; }
 ok()   { printf '\033[0;32m%s\033[0m\n' "$*"; }
@@ -25,61 +28,38 @@ is_wsl() {
     grep -qi microsoft /proc/version 2>/dev/null || [ -n "${WSL_DISTRO_NAME:-}" ]
 }
 
-detect_package_manager() {
-    if command -v apt-get &> /dev/null; then
-        PKG_MANAGER="apt"
-    elif command -v dnf &> /dev/null; then
-        PKG_MANAGER="dnf"
-    elif command -v yum &> /dev/null; then
-        PKG_MANAGER="yum"
-    elif command -v zypper &> /dev/null; then
-        PKG_MANAGER="zypper"
-    elif command -v pacman &> /dev/null; then
-        PKG_MANAGER="pacman"
-    elif command -v apk &> /dev/null; then
-        PKG_MANAGER="apk"
-    elif command -v xbps-install &> /dev/null; then
-        PKG_MANAGER="xbps"
-    else
-        err "Gestor de paquetes no soportado."
-        err "Instala manualmente estas dependencias: ${DEPS[*]}"
-        exit 1
-    fi
-}
-
-# Los gestores nunca leen de la entrada estándar (</dev/null): sudo pide la
-# contraseña por la terminal, así que sigue funcionando.
-refresh_packages() {
-    case $PKG_MANAGER in
-        apt)    sudo DEBIAN_FRONTEND=noninteractive apt-get update -y ;;
-        dnf)    sudo dnf makecache -y ;;
-        yum)    sudo yum makecache -y ;;
-        zypper) sudo zypper --non-interactive refresh ;;
-        pacman) sudo pacman -Sy --noconfirm ;;
-        apk)    sudo apk update ;;
-        xbps)   sudo xbps-install -S ;;
+# Actualiza la lista de paquetes e instala los pedidos con el gestor de la distro.
+# Nunca leen de la entrada estándar (</dev/null): sudo pide la contraseña por
+# la terminal, así que sigue funcionando.
+install_packages() {
+    local pm
+    for pm in apt-get dnf yum zypper pacman apk xbps-install; do
+        command -v "$pm" &> /dev/null && break
+        pm=""
+    done
+    case $pm in
+        apt-get)
+            $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -y
+            $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
+        dnf|yum)
+            $SUDO "$pm" makecache -y
+            $SUDO "$pm" install -y "$@" ;;
+        zypper)
+            $SUDO zypper --non-interactive refresh
+            $SUDO zypper --non-interactive install "$@" ;;
+        pacman)       $SUDO pacman -Sy --noconfirm "$@" ;;
+        apk)          $SUDO apk add --update-cache "$@" ;;
+        xbps-install) $SUDO xbps-install -Sy "$@" ;;
+        *)
+            err "Gestor de paquetes no soportado."
+            err "Instala manualmente estas dependencias: ${DEPS[*]}"
+            exit 1 ;;
     esac < /dev/null
 }
 
-install_package() {
-    local package=$1
-    # awk se instala como gawk en todas las distros soportadas
-    [ "$package" = "awk" ] && package="gawk"
-    case $PKG_MANAGER in
-        apt)    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$package" ;;
-        dnf)    sudo dnf install -y "$package" ;;
-        yum)    sudo yum install -y "$package" ;;
-        zypper) sudo zypper --non-interactive install "$package" ;;
-        pacman) sudo pacman -S --noconfirm "$package" ;;
-        apk)    sudo apk add "$package" ;;
-        xbps)   sudo xbps-install -Sy "$package" ;;
-    esac < /dev/null
-}
-
-# Añade ~/.local/bin al PATH en el fichero de arranque de la shell (una sola vez).
+# Añade el directorio al PATH en el fichero de arranque de la shell (una sola vez).
 add_to_path() {
-    local dir=$1 rc line
-    line="export PATH=\"$dir:\$PATH\""
+    local rc line="export PATH=\"$1:\$PATH\""
     for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
         [ "$rc" = "$HOME/.zshrc" ] && [ ! -f "$rc" ] && continue
         grep -qsF "$line" "$rc" || printf '\n# ani-neko\n%s\n' "$line" >> "$rc"
@@ -102,9 +82,7 @@ main() {
     local missing=() dep
     for dep in "${DEPS[@]}"; do
         # En WSL vale el mpv.exe de Windows si ya está instalado.
-        if [ "$dep" = "mpv" ] && is_wsl && command -v mpv.exe &> /dev/null; then
-            continue
-        fi
+        [ "$dep" = "mpv" ] && is_wsl && command -v mpv.exe &> /dev/null && continue
         command -v "$dep" &> /dev/null || missing+=("$dep")
     done
     # Alpine trae grep, sed y awk de busybox, que no entienden todo lo que usa ani-neko.
@@ -116,50 +94,40 @@ main() {
         ok "Todas las dependencias ya están instaladas."
     else
         info "Faltan dependencias: ${missing[*]}"
-        detect_package_manager
-        refresh_packages
-        local pkg
-        for pkg in "${missing[@]}"; do
-            install_package "$pkg"
-        done
+        # awk se instala como gawk en todas las distros soportadas.
+        install_packages "${missing[@]/#awk/gawk}"
         ok "Dependencias instaladas."
     fi
 
     # --- 2. Obtener el script (local si estamos en el repo, si no descargar) -
-    local src
-    if [ -f "./$SCRIPT_NAME" ]; then
-        src="./$SCRIPT_NAME"
-    else
+    local src="./ani-neko"
+    if [ ! -f "$src" ]; then
         src="$(mktemp)"
-        info "Descargando $SCRIPT_NAME..."
-        curl -fsSL "$REPO_RAW/$SCRIPT_NAME" -o "$src"
+        info "Descargando ani-neko..."
+        curl -fsSL "$REPO_RAW/ani-neko" -o "$src"
     fi
 
     # --- 3. Instalar en el PATH (sin sudo siempre que sea posible) ----------
-    local install_dir
-    if mkdir -p "$HOME/.local/bin" 2> /dev/null && [ -w "$HOME/.local/bin" ]; then
-        install_dir="$HOME/.local/bin"
-        install -m 755 "$src" "$install_dir/$SCRIPT_NAME"
+    local dir="$HOME/.local/bin"
+    if mkdir -p "$dir" 2> /dev/null && [ -w "$dir" ]; then
+        install -m 755 "$src" "$dir/ani-neko"
     else
-        install_dir="/usr/local/bin"
-        sudo install -m 755 "$src" "$install_dir/$SCRIPT_NAME"
+        dir="/usr/local/bin"
+        $SUDO install -m 755 "$src" "$dir/ani-neko"
     fi
-
     echo ""
-    ok "ani-neko instalado en $install_dir/$SCRIPT_NAME"
+    ok "ani-neko instalado en $dir/ani-neko"
 
     # --- 4. Asegurar que el directorio está en el PATH ----------------------
     case ":$PATH:" in
-        *":$install_dir:"*)
-            echo "Ejecuta:  $SCRIPT_NAME"
-            ;;
+        *":$dir:"*)
+            echo "Ejecuta:  ani-neko" ;;
         *)
-            add_to_path "$install_dir"
-            warn "He añadido $install_dir al PATH en tu ~/.bashrc (y ~/.zshrc si lo usas)."
-            warn "Abre una terminal nueva y ejecuta:  $SCRIPT_NAME"
-            ;;
+            add_to_path "$dir"
+            warn "He añadido $dir al PATH en tu ~/.bashrc (y ~/.zshrc si lo usas)."
+            warn "Abre una terminal nueva y ejecuta:  ani-neko" ;;
     esac
-    echo "Ayuda:    $SCRIPT_NAME --help"
+    echo "Ayuda:    ani-neko --help"
 }
 
 main "$@"

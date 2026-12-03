@@ -1,16 +1,2 @@
-# HTML descargado por wget/curl durante la ejecución
-jkanime.net/
-miruro.tv/
-mediafire.com/
-
-# Datos temporales
-cookies.txt
-resultados.txt
-
-# Historial local
-history.json
-history.db
-
-# Backups
-*.backup
-*.debug
+# macOS
+.DS_Store

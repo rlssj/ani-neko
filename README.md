@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://ani-neko.pages.dev">Web</a> ·
   <a href="#instalación">Instalación</a> ·
   <a href="#uso">Uso</a> ·
   <a href="#qué-hace">Qué hace</a> ·
@@ -51,13 +52,7 @@ Si aún no tienes Scoop, o prefieres WSL, mira la sección **Windows** de abajo.
 
 Para actualizar: `brew upgrade ani-neko` en macOS y `scoop update ani-neko` en Windows. En Linux el propio script avisa cuando hay versión nueva.
 
-Instalación a mano, distro por distro:
-
-<details><summary><b>Linux</b></summary>
-
-#### Paquetes nativos
-
-*El instalador detecta tu gestor de paquetes e instala solo lo que falte.*
+<details><summary><b>Instalación a mano en Linux</b> (distro por distro)</summary>
 
 <details><summary>Debian / Ubuntu / Mint / Pop!_OS</summary>
 
@@ -176,7 +171,6 @@ Desde PowerShell, sin abrir Ubuntu: `wsl -e bash -lc ani-neko`. Con `wsl ani-nek
 ```sh
 git clone https://github.com/rlssj/ani-neko.git
 cd ani-neko
-chmod +x install.sh
 ./install.sh
 ```
 
@@ -192,9 +186,9 @@ mkdir -p ~/.local/bin && install -m 755 ani-neko ~/.local/bin/ani-neko
 
 ```bash
 ani-neko               # te pregunta qué anime buscar
-ani-neko death note    # busca directamente
+ani-neko frieren       # busca directamente
 ani-neko -c            # sigue el último anime que viste, en su episodio y minuto
-ani-neko -c frieren    # lo mismo con un anime concreto
+ani-neko -c frieren    # sigue ese anime donde lo dejaste
 ```
 
 Después de cada episodio eliges **Siguiente**, **Retroceder** o **Atrás**. Para forzar mpv en macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
@@ -205,7 +199,7 @@ Después de cada episodio eliges **Siguiente**, **Retroceder** o **Atrás**. Par
 - **Solo SUB**: audio japonés y subtítulos en español incrustados. Si un episodio solo existe doblado, no lo reproduce.
 - **Sigue donde lo dejaste**: guarda anime, episodio y minuto en `~/ani-es/history.json`.
 - **Varios servidores** (HLS, Voe, MP4Upload…) y, si uno falla, prueba el siguiente.
-- **Ligero**: un script de Bash con `curl`, `fzf`, `jq`, `python3`, `grep` y `sed`, más mpv o IINA para reproducir.
+- **Ligero**: un script de Bash con `curl`, `fzf`, `jq`, `python3`, `grep`, `sed` y `awk`, más mpv o IINA para reproducir.
 
 Funciona en Debian, Ubuntu, Mint, Pop!_OS, Fedora, RHEL, CentOS, Arch, Manjaro, EndeavourOS, openSUSE, Alpine, Void, Gentoo, NixOS, macOS y Windows (con Scoop o WSL).
 
@@ -213,12 +207,12 @@ Funciona en Debian, Ubuntu, Mint, Pop!_OS, Fedora, RHEL, CentOS, Arch, Manjaro, 
 <summary><b>Desinstalar</b></summary>
 
 ```bash
-./uninstall.sh                # Linux / WSL
-brew uninstall ani-neko       # macOS
-scoop uninstall ani-neko      # Windows
+curl -fsSL https://raw.githubusercontent.com/rlssj/ani-neko/main/uninstall.sh | bash   # Linux / WSL
+brew uninstall ani-neko                                                                # macOS
+scoop uninstall ani-neko                                                               # Windows
 ```
 
-`uninstall.sh` borra también el historial (`~/ani-es`). Con brew y Scoop el historial se queda; bórralo a mano si quieres.
+En Linux y WSL se borra también el historial (`~/ani-es`). Con brew y Scoop el historial se queda; bórralo a mano si quieres.
 
 </details>
 
@@ -236,6 +230,5 @@ ani-neko es solo una interfaz de terminal para webs de streaming: no aloja ni di
 
 - Inspirado en [ani-cli](https://github.com/pystardust/ani-cli) de pystardust y en [ani-cli-mx](https://github.com/Gildedboy/ani-cli-mx).
 - Basado originalmente en [ani-es](https://github.com/Zhuchii/ani-es) de Zhuchii.
-- La demo se graba con [vhs](https://github.com/charmbracelet/vhs): `vhs docs/demo.tape`.
 
 ¿Quieres ayudar? Mira [CONTRIBUTING.md](CONTRIBUTING.md). Y si ani-neko te ha servido, una ⭐ ayuda a que lo encuentre más gente.

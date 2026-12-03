@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/rlssj/ani-neko/releases"><img src="https://img.shields.io/github/v/release/rlssj/ani-neko?style=flat-square&color=cba6f7" alt="versión"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/rlssj/ani-neko?style=flat-square&color=a6e3a1" alt="Licencia MIT"></a>
-  <img src="https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20WSL-1e1e2e?style=flat-square" alt="macOS, Linux y WSL">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-1e1e2e?style=flat-square" alt="macOS, Linux y Windows">
   <img src="https://img.shields.io/badge/bash-fzf%20%2B%20mpv-1e1e2e?style=flat-square&logo=gnubash&logoColor=white" alt="bash con fzf y mpv">
 </p>
 
@@ -38,7 +38,18 @@ brew trust rlssj/ani-neko
 brew install ani-neko && brew install --cask iina
 ```
 
-Para actualizar en macOS: `brew upgrade ani-neko`. En Linux el propio script avisa cuando hay versión nueva.
+**Windows**, con Scoop y sin instalar Linux, como ani-cli. En PowerShell:
+
+```powershell
+scoop install git
+scoop bucket add extras
+scoop bucket add ani-neko https://github.com/rlssj/ani-neko
+scoop install ani-neko
+```
+
+Si aún no tienes Scoop, o prefieres WSL, mira la sección **Windows** de abajo.
+
+Para actualizar: `brew upgrade ani-neko` en macOS y `scoop update ani-neko` en Windows. En Linux el propio script avisa cuando hay versión nueva.
 
 Instalación a mano, distro por distro:
 
@@ -107,7 +118,38 @@ sudo emerge -a net-misc/curl app-shells/fzf dev-lang/python media-video/mpv app-
 nix-env -iA nixpkgs.curl nixpkgs.fzf nixpkgs.python3 nixpkgs.mpv nixpkgs.jq nixpkgs.gnugrep nixpkgs.gnused nixpkgs.gawk
 ```
 
-</details></details><details><summary><b>Windows (WSL)</b></summary>
+</details></details><details><summary><b>Windows</b></summary>
+
+#### Con Scoop (sin Linux)
+
+Como ani-cli: ani-neko se ejecuta con el bash de Git for Windows y el vídeo se abre en `mpv.exe`.
+
+1. Abre **PowerShell** (sin administrador) e instala [Scoop](https://scoop.sh) si no lo tienes:
+
+   ```powershell
+   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+   Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+   ```
+
+2. Instala ani-neko. Scoop trae también git, fzf, jq, Python y mpv:
+
+   ```powershell
+   scoop install git
+   scoop bucket add extras
+   scoop bucket add ani-neko https://github.com/rlssj/ani-neko
+   scoop install ani-neko
+   ```
+
+3. Escribe `ani-neko`. Si no lo encuentra, cierra PowerShell y ábrelo otra vez.
+
+Funciona en PowerShell, Windows Terminal y Git Bash. El historial se guarda en `%USERPROFILE%\ani-es`.
+
+Problemas conocidos:
+
+- **Se queda parado en el menú** en la ventana propia de Git Bash (mintty). Es un fallo entre fzf y mintty: usa PowerShell o Windows Terminal, o ejecuta antes `export MSYS=enable_pcon`.
+- **La configuración de mpv** instalado con Scoop está en `%USERPROFILE%\scoop\persist\mpv\portable_config`.
+
+#### Con WSL
 
 1. Abre **PowerShell como administrador**, instala WSL con Ubuntu y reinicia:
 
@@ -165,7 +207,7 @@ Después de cada episodio eliges **Siguiente**, **Retroceder** o **Atrás**. Par
 - **Varios servidores** (HLS, Voe, MP4Upload…) y, si uno falla, prueba el siguiente.
 - **Ligero**: un script de Bash con `curl`, `fzf`, `jq`, `python3`, `grep` y `sed`, más mpv o IINA para reproducir.
 
-Funciona en Debian, Ubuntu, Mint, Pop!_OS, Fedora, RHEL, CentOS, Arch, Manjaro, EndeavourOS, openSUSE, Alpine, Void, Gentoo, NixOS, macOS y Windows con WSL.
+Funciona en Debian, Ubuntu, Mint, Pop!_OS, Fedora, RHEL, CentOS, Arch, Manjaro, EndeavourOS, openSUSE, Alpine, Void, Gentoo, NixOS, macOS y Windows (con Scoop o WSL).
 
 <details>
 <summary><b>Desinstalar</b></summary>
@@ -173,9 +215,10 @@ Funciona en Debian, Ubuntu, Mint, Pop!_OS, Fedora, RHEL, CentOS, Arch, Manjaro, 
 ```bash
 ./uninstall.sh                # Linux / WSL
 brew uninstall ani-neko       # macOS
+scoop uninstall ani-neko      # Windows
 ```
 
-`uninstall.sh` borra también el historial (`~/ani-es`).
+`uninstall.sh` borra también el historial (`~/ani-es`). Con brew y Scoop el historial se queda; bórralo a mano si quieres.
 
 </details>
 
@@ -187,6 +230,7 @@ ani-neko es solo una interfaz de terminal para webs de streaming: no aloja ni di
 
 - [ ] Probar el instalador en cada distribución con GitHub Actions.
 - [ ] Más fuentes además de AnimeAV1, por si una deja de funcionar.
+- [ ] Proponer ani-neko en el bucket Extras de Scoop, como ani-cli.
 
 ## Créditos
 

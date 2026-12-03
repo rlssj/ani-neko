@@ -33,6 +33,13 @@ HISTORY_DIR="$HOME/ani-es"
 OLD_DB="$HISTORY_DIR/history.db"
 HISTORY_FILE="$HISTORY_DIR/history.json"
 
+# Windows (Git Bash): Scoop instala Python como "python" y "python3"; si solo
+# hay "python" (o el python3 falso de la Microsoft Store), se usa ese.
+PYTHON=python3
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) "$PYTHON" -c '' >/dev/null 2>&1 || PYTHON=python ;;
+esac
+
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -53,7 +60,7 @@ init_history() {
 
             echo "Importando historial..."
 
-            if python3 <<EOF
+            if "$PYTHON" <<EOF
 import sqlite3
 import json
 
@@ -120,20 +127,20 @@ init_history
 get_last_cap() {
     jq -r --arg anime "$1" \
         '.[$anime].last_cap // ""' \
-        "$HISTORY_FILE"
+        "$HISTORY_FILE" | tr -d '\r'
 }
 
 
 # Ultimo anime visto (el de fecha mas reciente; los guardados sin fecha cuentan como antiguos).
 last_anime() {
-    jq -r 'to_entries | sort_by(.value.updated // 0) | last | .key // ""' "$HISTORY_FILE"
+    jq -r 'to_entries | sort_by(.value.updated // 0) | last | .key // ""' "$HISTORY_FILE" | tr -d '\r'
 }
 
 
 get_progress() {
     jq -r --arg anime "$1" \
         '.[$anime].progress // "00:00:00"' \
-        "$HISTORY_FILE"
+        "$HISTORY_FILE" | tr -d '\r'
 }
 
 
@@ -219,6 +226,10 @@ check_dependencies() {
         done
         if [ "$(uname -s)" == "Darwin" ]; then
             echo -e "${GREEN}Instalalas con: brew install ${missing[*]}${NC}"
+        elif [ "$(detect_env)" == "windows" ]; then
+            local scoop_pkgs
+            scoop_pkgs="$(printf '%s\n' "${missing[@]}" | sed 's/^python3$/python/; s/^mpv$/extras\/mpv/' | tr '\n' ' ')"
+            echo -e "${GREEN}Instalalas con: scoop bucket add extras; scoop install ${scoop_pkgs}${NC}"
         else
             echo -e "${GREEN}Ejecuta el instalador antes de usar este script.${NC}"
         fi
@@ -230,6 +241,9 @@ detect_env() {
     # macOS
     if [ "$(uname -s)" == "Darwin" ]; then
         echo "macos"
+    # Windows sin Linux: Git Bash de Git for Windows (como ani-cli)
+    elif [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
+        echo "windows"
     # WSL (1 o 2)
     elif grep -qi microsoft /proc/version 2>/dev/null || [ -n "$WSL_DISTRO_NAME" ]; then
         echo "wsl"
@@ -295,7 +309,7 @@ extract_animeav1_mp4upload_link() {
 
 # Voe publica un JSON ofuscado (ROT13 + base64 + desplazamiento + inversión).
 extract_animeav1_voe_link() {
-    command -v python3 >/dev/null 2>&1 || return 1
+    command -v "$PYTHON" >/dev/null 2>&1 || return 1
     local embed="$1" page redirect
     page="$(curl -s -A "$UA" -L --max-time 30 --connect-timeout 10 "$embed")"
     redirect="$(printf '%s' "$page" | sed -nE "s|.*window.location.href = '(https://[^']+/e/[[:alnum:]]+)'.*|\1|p" | head -n 1)"
@@ -303,7 +317,7 @@ extract_animeav1_voe_link() {
         embed="$redirect"
         page="$(curl -s -A "$UA" -L --max-time 30 --connect-timeout 10 "$embed")"
     fi
-    printf '%s' "$page" | python3 -c '
+    printf '%s' "$page" | "$PYTHON" -c '
 from base64 import b64decode
 import codecs, json, re, sys
 from urllib.parse import urlparse
@@ -326,7 +340,7 @@ try:
 except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
     sys.exit(1)
 print(media_url)
-' "$embed"
+' "$embed" | tr -d '\r'
 }
 
 extract_with_ytdlp() {
@@ -426,7 +440,7 @@ resolve_episode() {
 
 main() {
 
-check_dependencies curl fzf grep sed python3 jq
+check_dependencies curl fzf grep sed "$PYTHON" jq
 if [ "$(detect_env)" == "macos" ]; then
     if ! macos_player >/dev/null; then
         echo -e "${RED}No se encontro reproductor.${NC} Instala IINA: ${GREEN}brew install --cask iina${NC}"
@@ -436,14 +450,16 @@ elif [ "$(detect_env)" == "linux" ]; then
     check_dependencies mpv
 elif [ "$(detect_env)" == "wsl" ] && ! command -v mpv.exe >/dev/null 2>&1; then
     check_dependencies mpv
+elif [ "$(detect_env)" == "windows" ] && ! command -v mpv.exe >/dev/null 2>&1; then
+    check_dependencies mpv
 fi
 
 urlo="https://raw.githubusercontent.com/rlssj/ani-neko/refs/heads/main/ani-neko"
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
 ARCHIVO="$SCRIPT_DIR/ani-neko"
 
-# Instalado con Homebrew: las actualizaciones van por brew, no por parche.
-if [[ "$SCRIPT_DIR" == */Cellar/* ]]; then
+# Instalado con Homebrew o Scoop: se actualiza con "brew upgrade" o "scoop update".
+if [[ "$SCRIPT_DIR" == */Cellar/* || "$SCRIPT_DIR" == */apps/ani-neko/* ]]; then
     update=""
 else
     echo -e "${BLUE}Verificando actualizaciones disponibles...${NC}"
@@ -608,19 +624,24 @@ case "$ENV" in
             pos="00:00:00"
         fi
         ;;
-    wsl)
-        # mpv.exe de Windows si está en el PATH; si no, el mpv de Linux
-        # (en Windows 11 se ve con WSLg).
+    wsl|windows)
+        # mpv.exe de Windows si está en el PATH (como ani-cli); en WSL, si no,
+        # el mpv de Linux (en Windows 11 se ve con WSLg).
         if command -v mpv.exe >/dev/null 2>&1; then
             player=mpv.exe
         elif command -v mpv >/dev/null 2>&1; then
             player=mpv
         else
             player=""
-            echo -e "${RED}No se encontro mpv.${NC} Instala mpv en Ubuntu (${GREEN}sudo apt install mpv${NC}) o mpv.exe en Windows."
+            if [ "$ENV" == "windows" ]; then
+                echo -e "${RED}No se encontro mpv.${NC} Instalalo con: ${GREEN}scoop bucket add extras; scoop install mpv${NC}"
+            else
+                echo -e "${RED}No se encontro mpv.${NC} Instala mpv en Ubuntu (${GREEN}sudo apt install mpv${NC}) o mpv.exe en Windows."
+            fi
         fi
         if [ -n "$player" ]; then
-            pos=$("$player" --start="$progress" --referrer="$referrer" "${extra_headers[@]}" "${extra_subs[@]}" "${extra_opts[@]}" --msg-level=ffmpeg=no --force-media-title="$titulo_elegido-$ep" "$src_contenido" | grep -oE 'AV: [0-9]{2}:[0-9]{2}:[0-9]{2}' | tail -n 1 | sed 's/AV: //g' 2>&1)
+            # Git Bash no debe tocar los argumentos (enlaces, cabeceras) al pasarlos a mpv.exe.
+            pos=$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$player" --start="$progress" --referrer="$referrer" "${extra_headers[@]}" "${extra_subs[@]}" "${extra_opts[@]}" --msg-level=ffmpeg=no --force-media-title="$titulo_elegido-$ep" "$src_contenido" | grep -oE 'AV: [0-9]{2}:[0-9]{2}:[0-9]{2}' | tail -n 1 | sed 's/AV: //g' 2>&1)
         fi
         ;;
     termux)

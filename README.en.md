@@ -28,6 +28,17 @@ brew trust rlssj/ani-neko
 brew install ani-neko && brew install --cask iina
 ```
 
+Windows (Scoop, no Linux needed, like ani-cli). In PowerShell:
+
+```powershell
+scoop install git
+scoop bucket add extras
+scoop bucket add ani-neko https://github.com/rlssj/ani-neko
+scoop install ani-neko
+```
+
+WSL also works: run the Linux one-liner inside Ubuntu.
+
 ## Use
 
 ```bash

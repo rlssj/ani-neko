@@ -87,6 +87,17 @@ add_to_path() {
 }
 
 main() {
+    # En Windows (Git Bash) no hay apt ni sudo: se instala con Scoop, como ani-cli.
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            err "En Windows ani-neko se instala con Scoop (en PowerShell):"
+            echo "  scoop bucket add extras"
+            echo "  scoop bucket add ani-neko https://github.com/rlssj/ani-neko"
+            echo "  scoop install ani-neko"
+            exit 1
+            ;;
+    esac
+
     # --- 1. Dependencias (solo instala las que falten) ----------------------
     local missing=() dep
     for dep in "${DEPS[@]}"; do

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-VERSION="4.0.1"
+VERSION="4.0.2"
 
 CONTINUE=0
 progress="00:00:00"
@@ -117,12 +117,16 @@ EOF
 
 init_history
 
-clear
-
 get_last_cap() {
     jq -r --arg anime "$1" \
         '.[$anime].last_cap // ""' \
         "$HISTORY_FILE"
+}
+
+
+# Ultimo anime visto (el de fecha mas reciente; los guardados sin fecha cuentan como antiguos).
+last_anime() {
+    jq -r 'to_entries | sort_by(.value.updated // 0) | last | .key // ""' "$HISTORY_FILE"
 }
 
 
@@ -146,7 +150,8 @@ save_history() {
         --arg progress "$progress" \
         '.[$anime] = {
             last_cap: ($cap|tonumber),
-            progress: $progress
+            progress: $progress,
+            updated: (now|floor)
         }' \
         "$HISTORY_FILE" > "$tmp"
 
@@ -161,7 +166,7 @@ show_help() {
     echo "    Opciones:"
     echo "      -h, --help       Mostrar ayuda"
     echo "      -v, --version    Mostrar versión"
-    echo "      -c, --continue   Continua el anime en donde ultimo lo dejaste"
+    echo "      -c, --continue   Sigue el ultimo anime visto (o el que busques) en el episodio y minuto guardados"
     echo ""
     echo "    Fuente: AnimeAV1 (solo SUB: audio japones, subtitulos en español)"
     echo ""
@@ -470,7 +475,14 @@ clear
 
 echo -e "Fuente: ${GREEN}AnimeAV1${NC}"
 
-if [[ -z "$arg1" ]]; then
+if [[ -z "$arg1" ]] && [ "$CONTINUE" == 1 ]; then
+  oracion="$(last_anime)"
+  if [ -z "$oracion" ]; then
+    echo "Todavia no hay nada en el historial."
+    read -rp "Search anime: " oracion
+    clear
+  fi
+elif [[ -z "$arg1" ]]; then
   read -rp "Search anime: " oracion
   clear
 else
@@ -483,14 +495,22 @@ if ! search_anime "$oracion"; then
 fi
 
 # Menu numerado (1 Death Note, 2 Death Note: Rewrite, ...) como ani-cli
-menu=$(printf '%s\n' "$RESULTADOS" | cut -f2 | awk '{printf "%d %s\n", NR, $0}')
-eleccion=$(printf '%s\n' "$menu" | fzf --prompt="Select anime: " --reverse --cycle --height=~20 --border)
-
-if [ -z "$eleccion" ]; then
-  exit 0
+# Con -c, si la busqueda es el titulo exacto de un anime del historial, se elige solo.
+num=""
+if [ "$CONTINUE" == 1 ]; then
+  num=$(printf '%s\n' "$RESULTADOS" | cut -f2 | grep -n -x -F -- "$oracion" | head -n 1 | cut -d: -f1)
 fi
 
-num=$(printf '%s' "$eleccion" | awk '{print $1}')
+if [ -z "$num" ]; then
+  menu=$(printf '%s\n' "$RESULTADOS" | cut -f2 | awk '{printf "%d %s\n", NR, $0}')
+  eleccion=$(printf '%s\n' "$menu" | fzf --prompt="Select anime: " --reverse --cycle --height=~20 --border)
+
+  if [ -z "$eleccion" ]; then
+    exit 0
+  fi
+
+  num=$(printf '%s' "$eleccion" | awk '{print $1}')
+fi
 titulo_elegido=$(printf '%s\n' "$RESULTADOS" | sed -n "${num}p" | cut -f2)
 slug=$(printf '%s\n' "$RESULTADOS" | sed -n "${num}p" | cut -f1)
 
@@ -509,6 +529,8 @@ echo -e "Ultimo episodio visto: $last_cap"
 if [ "$CONTINUE" == 1 ] && [ -n "$last_cap" ]; then
   capi="$last_cap"
   progress=$(get_progress "$titulo_elegido")
+  # Solo la primera vez: si luego vuelves con "Atras", eliges a mano.
+  CONTINUE=0
 else
   capi=$(printf '%s\n' "$ep_list" | fzf \
     --prompt="Select episode: " \

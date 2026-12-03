@@ -57,16 +57,22 @@ ani-neko               # asks what to search for
 ani-neko frieren       # searches right away
 ani-neko -c            # resumes the last anime you watched, at the same episode and minute
 ani-neko -c frieren    # resumes that anime where you left it
+ani-neko -a -k frieren # binge: skips opening/ending and plays the next episode on its own
+ani-neko -s frieren    # Japanese with no subtitles
+ani-neko -d -r 1-12 frieren  # downloads episodes 1-12 in 1080p with Spanish subtitles (.mkv)
+ani-neko -l            # shows your history (-D clears it)
 ```
 
-After each episode you pick **Siguiente** (next), **Retroceder** (previous) or **Atras** (back to search). To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
+After each episode you pick **Siguiente** (next), **Retroceder** (previous) or **Atras** (back to search). Volume starts at 100 % and goes up to 200 % with the `0` key. Downloads go to your system's Downloads folder (`ani-neko/<anime>`), or to `-o <dir>` / `ANI_NEKO_DOWNLOAD_DIR`. To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
 
 ## Features
 
 - Numbered menu with seasons, sequels and rewrites of the franchise.
-- Sub only: Japanese audio with Spanish subtitles burned in.
+- Japanese audio with Spanish subtitles, or no subtitles with `-s`.
+- 1080p downloads with Spanish subtitles as a separate track (ffmpeg).
+- Auto-play the next episode and skip openings/endings ([AniSkip](https://aniskip.com)).
 - History in `~/ani-es/history.json` (anime, episode and minute).
 - Several video servers with automatic fallback.
-- A single Bash script: `curl`, `fzf`, `jq`, `python3`, `grep`, `sed` and `awk`, plus mpv or IINA.
+- A single Bash script: `curl`, `fzf`, `jq`, `python3`, `grep`, `sed`, `awk` and `ffmpeg`, plus mpv or IINA.
 
 The interface text is in Spanish. ani-neko is only a terminal client for streaming sites: it doesn't host or distribute any content. MIT licensed.

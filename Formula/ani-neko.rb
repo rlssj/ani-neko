@@ -1,10 +1,11 @@
 class AniNeko < Formula
   desc "Ver anime en español desde la terminal (AnimeAV1)"
   homepage "https://github.com/rlssj/ani-neko"
-  url "https://github.com/rlssj/ani-neko.git", tag: "v4.0.2"
+  url "https://github.com/rlssj/ani-neko.git", tag: "v4.1.0"
   license "MIT"
   head "https://github.com/rlssj/ani-neko.git", branch: "main"
 
+  depends_on "ffmpeg"
   depends_on "fzf"
   depends_on "jq"
 

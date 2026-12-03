@@ -10,7 +10,7 @@
 set -e
 
 REPO_RAW="https://raw.githubusercontent.com/rlssj/ani-neko/main"
-DEPS=(curl fzf grep sed awk python3 mpv jq)
+DEPS=(curl fzf grep sed awk python3 mpv jq ffmpeg)
 
 # Algunos gestores de paquetes (apk, xbps) viven en /sbin, fuera del PATH de usuario.
 PATH="$PATH:/usr/sbin:/sbin"

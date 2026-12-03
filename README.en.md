@@ -33,7 +33,7 @@ brew install ani-neko && brew install --cask iina
 ```bash
 ani-neko               # asks what to search for
 ani-neko death note    # searches right away
-ani-neko -c            # continues your last anime
+ani-neko -c            # resumes the last anime you watched, at the same episode and minute
 ```
 
 ## Features

@@ -52,7 +52,7 @@ Instalación a mano, distro por distro:
 
 ```sh
 sudo apt update
-sudo apt install curl fzf python3 mpv jq grep sed
+sudo apt install curl fzf python3 mpv jq grep sed gawk
 ```
 
 </details><details><summary>Fedora / RHEL / CentOS</summary>
@@ -67,7 +67,7 @@ sudo dnf install curl fzf python3 mpv jq grep sed gawk
 </details><details><summary>Arch Linux / Manjaro / EndeavourOS</summary>
 
 ```sh
-sudo pacman -S --needed curl fzf python3 mpv jq grep sed
+sudo pacman -S --needed curl fzf python3 mpv jq grep sed gawk
 ```
 
 </details><details><summary>openSUSE Leap / Tumbleweed</summary>
@@ -78,31 +78,33 @@ Para que `mpv` reproduzca todos los formatos, añade el repositorio
 ```sh
 sudo zypper addrepo -cfp 90 https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Tumbleweed/ packman
 sudo zypper dup --from packman --allow-vendor-change
-sudo zypper install curl fzf python3 mpv jq grep sed
+sudo zypper install curl fzf python3 mpv jq grep sed gawk
 ```
 
 </details><details><summary>Alpine Linux</summary>
 
+Como root (o con `doas`):
+
 ```sh
-sudo apk add curl fzf python3 mpv jq grep sed gawk bash
+apk add curl fzf python3 mpv jq grep sed gawk bash
 ```
 
 </details><details><summary>Void Linux</summary>
 
 ```sh
-sudo xbps-install -S curl fzf python3 mpv jq grep sed
+sudo xbps-install -S curl fzf python3 mpv jq grep sed gawk
 ```
 
 </details><details><summary>Gentoo</summary>
 
 ```sh
-sudo emerge -a net-misc/curl app-shells/fzf dev-lang/python media-video/mpv app-misc/jq sys-apps/grep sys-apps/sed
+sudo emerge -a net-misc/curl app-shells/fzf dev-lang/python media-video/mpv app-misc/jq sys-apps/grep sys-apps/sed sys-apps/gawk
 ```
 
 </details><details><summary>NixOS / Nix</summary>
 
 ```sh
-nix-env -iA nixpkgs.curl nixpkgs.fzf nixpkgs.python3 nixpkgs.mpv nixpkgs.jq nixpkgs.gnugrep nixpkgs.gnused
+nix-env -iA nixpkgs.curl nixpkgs.fzf nixpkgs.python3 nixpkgs.mpv nixpkgs.jq nixpkgs.gnugrep nixpkgs.gnused nixpkgs.gawk
 ```
 
 </details></details><details><summary><b>Windows (WSL)</b></summary>
@@ -139,7 +141,7 @@ chmod +x install.sh
 Si tu distro no usa `apt-get`, `dnf`, `yum`, `pacman`, `zypper`, `apk` ni `xbps-install`, instala las dependencias a mano y copia el script:
 
 ```sh
-install -m 755 ani-neko ~/.local/bin/ani-neko
+mkdir -p ~/.local/bin && install -m 755 ani-neko ~/.local/bin/ani-neko
 ```
 
 </details>
@@ -149,7 +151,8 @@ install -m 755 ani-neko ~/.local/bin/ani-neko
 ```bash
 ani-neko               # te pregunta qué anime buscar
 ani-neko death note    # busca directamente
-ani-neko -c            # sigue el último anime donde lo dejaste
+ani-neko -c            # sigue el último anime que viste, en su episodio y minuto
+ani-neko -c frieren    # lo mismo con un anime concreto
 ```
 
 Después de cada episodio eliges **Siguiente**, **Retroceder** o **Atrás**. Para forzar mpv en macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
@@ -171,6 +174,8 @@ Funciona en Debian, Ubuntu, Mint, Pop!_OS, Fedora, RHEL, CentOS, Arch, Manjaro, 
 ./uninstall.sh                # Linux / WSL
 brew uninstall ani-neko       # macOS
 ```
+
+`uninstall.sh` borra también el historial (`~/ani-es`).
 
 </details>
 

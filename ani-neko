@@ -722,6 +722,8 @@ play() {
     [ "$server" == "Miruro" ] && opts+=(--alang=ja,jpn,jp)
     # Empieza al 100 % y se puede subir hasta el 200 %.
     opts+=(--volume=100 --volume-max=200)
+    # Los enlaces ya son directos: sin yt-dlp, que solo retrasa si algo falla.
+    opts+=(--ytdl=no)
 
     pos=0
     END_REASON=""

@@ -184,6 +184,10 @@ mkdir -p ~/.local/bin && install -m 755 ani-neko ~/.local/bin/ani-neko
 
 ## Uso
 
+No hace falta aprender opciones: al elegir un episodio sale un menú con **Ver**, **Ver sin subtítulos**, **Maratón** (sigue solo y salta el opening), **Descargar**, **Descargar sin subtítulos** y **Descargar varios episodios**. Con Enter se ve como siempre. Al acabar un episodio puedes elegir **Siguiente**, **Retroceder**, **Atrás** o **Descargar este episodio**.
+
+Si prefieres hacerlo de una vez desde la terminal:
+
 ```bash
 ani-neko                     # te pregunta qué anime buscar
 ani-neko frieren             # busca directamente
@@ -209,7 +213,7 @@ ani-neko -D                  # borra el historial (pregunta antes)
 | `-o`, `--carpeta` | Carpeta de descargas. Por defecto `Descargas/ani-neko/<anime>` de tu sistema (también con `ANI_NEKO_DOWNLOAD_DIR`). |
 | `-l`, `--historial` / `-D`, `--borrar-historial` | Ver o borrar el historial. |
 
-Después de cada episodio eliges **Siguiente**, **Retroceder** o **Atrás**. El volumen empieza al 100 % y sube hasta el 200 % con la tecla `0` (la `9` lo baja). Para forzar mpv en macOS: `ANI_NEKO_PLAYER=mpv ani-neko`; con IINA, `-a` y `-r` usan mpv si lo tienes, porque IINA no avisa cuando acaba el episodio.
+El volumen empieza al 100 % y sube hasta el 200 % con la tecla `0` (la `9` lo baja). Para forzar mpv en macOS: `ANI_NEKO_PLAYER=mpv ani-neko`; con IINA, `-a` y `-r` usan mpv si lo tienes, porque IINA no avisa cuando acaba el episodio.
 
 ## Qué hace
 

@@ -63,7 +63,8 @@ show_help() {
     echo "      -h, --help              Mostrar ayuda"
     echo "      -v, --version           Mostrar versión"
     echo ""
-    echo "    Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren | ani-neko -a -k frieren"
+    echo "    Sin opciones, al elegir un episodio sale un menu para ver, ver sin subtitulos,"
+    echo "    maraton o descargar. Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren"
     echo "    Volumen: empieza en 100 % y sube hasta 200 % con la tecla 0 (9 lo baja)."
     echo ""
     echo "    Fuentes: AnimeAV1 (ver, subtitulos dentro del video) y Miruro (descargas y -s)"
@@ -674,6 +675,10 @@ range_episodes() {
 download_episodes() {
     local eps ep total=0 ok=0
     if [ -n "$RANGE" ]; then eps="$(range_episodes)"; else eps="$capi"; fi
+    if [ -z "$eps" ]; then
+        echo -e "${RED}No hay episodios en el rango $RANGE.${NC}"
+        return 1
+    fi
     for ep in $eps; do
         total=$((total + 1))
         download_episode "$ep" && ok=$((ok + 1))
@@ -896,7 +901,7 @@ choose() {
     last_cap="$(get_last_cap "$titulo_elegido")"
     echo -e "Ultimo episodio visto: $last_cap"
 
-    MAL_ID="" MIRURO_ID=""
+    MAL_ID="" MIRURO_ID="" PICKED=0
     if [ -n "$RANGE" ]; then
         capi="$(range_episodes | head -n 1)"
         if [ -z "$capi" ]; then
@@ -910,9 +915,40 @@ choose() {
         CONTINUE=0
     else
         capi="$(printf '%s\n' "$ep_list" | fzf --prompt="Select episode: " --reverse --cycle --height=~30 --border)"
+        PICKED=1
     fi
     [ -z "$capi" ] && exit 0
     clear
+}
+
+# Menú después de elegir episodio (si no se pidió nada con opciones).
+# "Ver" va primero: con Enter se ve como siempre.
+choose_action() {
+    local action last until
+    action="$(printf '%s\n' "Ver" "Ver sin subtítulos" "Maratón (sigue solo y salta opening)" \
+        "Descargar" "Descargar sin subtítulos" "Descargar varios episodios" \
+        | fzf --prompt="Episodio $capi > " --reverse --cycle --height=~10 --border)"
+    case "$action" in
+        "Ver") ;;
+        "Ver sin subtítulos") RAW=1 ;;
+        "Maratón"*) AUTO=1; SKIP=1 ;;
+        "Descargar") DOWNLOAD=1 ;;
+        "Descargar sin subtítulos") DOWNLOAD=1; RAW=1 ;;
+        "Descargar varios episodios")
+            last="$(printf '%s\n' "$ep_list" | tail -n 1)"
+            read -rp "Descargar desde el episodio $capi hasta el (Enter = $last): " until
+            until="${until:-$last}"
+            if ! [[ "$until" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+                echo -e "${RED}Número no válido:${NC} $until"
+                return 1
+            fi
+            DOWNLOAD=1
+            RANGE="$capi-$until"
+            ;;
+        *) return 1 ;;
+    esac
+    [ "$DOWNLOAD" == 1 ] && check_dependencies ffmpeg ffprobe
+    return 0
 }
 
 # Reproduce episodios hasta que el usuario sale; con "Atras" vuelve a choose.
@@ -970,8 +1006,13 @@ watch_episodes() {
             echo -e "${GREEN}Era el último episodio disponible.${NC}"
         fi
 
-        op="$(printf '%s\n' Atras Retroceder Siguiente \
-            | fzf --prompt="Selecciona una opción: " --height=7 --border --info=inline --margin=1,1,0,0)"
+        while :; do
+            op="$(printf '%s\n' Atras Retroceder Siguiente "Descargar este episodio" \
+                | fzf --prompt="Selecciona una opción: " --height=8 --border --info=inline --margin=1,1,0,0)"
+            [ "$op" != "Descargar este episodio" ] && break
+            check_dependencies ffmpeg ffprobe
+            download_episode "$ep"
+        done
         case "$op" in
             Siguiente)  progress="00:00:00"; ep="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{n;p;}")" ;;
             Retroceder) progress="00:00:00"; ep="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{g;1!p;};h")" ;;
@@ -1043,8 +1084,17 @@ case "$ENV" in
 esac
 check_update
 
+# Sin -d, -s, -a ni -r, al elegir episodio sale el menú de acciones.
+ASK_ACTION=0
+[ "$DOWNLOAD$RAW$AUTO" == "000" ] && [ -z "$RANGE" ] && ASK_ACTION=1
+CLI_SKIP="$SKIP"
+
 while :; do
     choose
+    if [ "$ASK_ACTION" == 1 ] && [ "$PICKED" == 1 ]; then
+        DOWNLOAD=0 RAW=0 AUTO=0 SKIP="$CLI_SKIP" RANGE=""
+        choose_action || continue
+    fi
     if [ "$DOWNLOAD" == 1 ]; then
         download_episodes
         exit 0

@@ -63,7 +63,7 @@ ani-neko -d -r 1-12 frieren  # downloads episodes 1-12 in 1080p with Spanish sub
 ani-neko -l            # shows your history (-D clears it)
 ```
 
-After each episode you pick **Siguiente** (next), **Retroceder** (previous) or **Atras** (back to search). Volume starts at 100 % and goes up to 200 % with the `0` key. Downloads go to your system's Downloads folder (`ani-neko/<anime>`), or to `-o <dir>` / `ANI_NEKO_DOWNLOAD_DIR`. To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
+After picking an episode, a menu offers watch, watch without subtitles, binge mode, download, download without subtitles and download several episodes (Enter just plays it). After each episode you pick **Siguiente** (next), **Retroceder** (previous), **Atras** (back to search) or **Descargar este episodio** (download it). Volume starts at 100 % and goes up to 200 % with the `0` key. Downloads go to your system's Downloads folder (`ani-neko/<anime>`), or to `-o <dir>` / `ANI_NEKO_DOWNLOAD_DIR`. To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
 
 ## Features
 

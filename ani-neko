@@ -26,10 +26,6 @@ UPDATE_URL="https://raw.githubusercontent.com/rlssj/ani-neko/refs/heads/main/ani
 # Historial: {"Anime": {"last_cap": 3, "progress": "00:12:34", "updated": 1700000000}}
 HISTORY_DIR="$HOME/ani-es"
 HISTORY_FILE="$HISTORY_DIR/history.json"
-# Ajustes que se guardan entre sesiones (menú Ajustes): "volumen=150", "saltar=1".
-SETTINGS_FILE="$HISTORY_DIR/ajustes"
-# Canal de control del IINA abierto (macOS): Ajustes cambia el episodio en marcha.
-IINA_SOCK="$HISTORY_DIR/iina.sock"
 
 # Windows (Git Bash): Scoop instala Python como "python" y "python3"; si solo
 # hay "python" (o el python3 falso de la Microsoft Store), se usa ese.
@@ -41,8 +37,7 @@ esac
 CONTINUE=0      # -c
 DOWNLOAD=0      # -d
 RAW=0           # -s: japonés sin subtítulos
-SKIP=0          # -k: saltar opening y ending (o el ajuste guardado)
-VOLUME=100      # volumen al empezar (ajuste, hasta 200)
+SKIP=0          # -k: saltar opening y ending
 AUTO=0          # -a: siguiente episodio sin menú
 RANGE=""        # -r 1-12 o "1-2 4-5"
 PART_FILE=""    # descarga a medias (se borra si se corta)
@@ -72,8 +67,7 @@ show_help() {
     echo "    Al elegir un episodio puedes verlo con o sin subtitulos. Despues, en el menu,"
     echo "    Descargar baja ese episodio u otros (3, 1-12, 1-2 4-5)."
     echo "    Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren | ani-neko -a -k frieren"
-    echo "    En Ajustes (menu de despues del episodio): volumen hasta 200 % y saltar opening."
-    echo "    Volumen: tambien sube hasta 200 % con la tecla 0 (9 lo baja)."
+    echo "    Volumen: empieza en 100 % y sube hasta 200 % con la tecla 0 (9 lo baja)."
     echo ""
     echo "    Fuentes: AnimeAV1 (ver, subtitulos dentro del video) y Miruro (descargas y -s)"
     echo ""
@@ -519,11 +513,8 @@ local saltos = {
 $ranges
 }
 local hechos = {}
-local activo = $([ "$SKIP" == 1 ] && echo true || echo false)
--- ani-neko lo enciende o apaga desde Ajustes con el episodio abierto (IINA).
-mp.register_script_message("ani-neko-saltar", function(v) activo = (v == "1") end)
 mp.observe_property("time-pos", "number", function(_, t)
-    if not t or not activo then return end
+    if not t then return end
     for i, s in ipairs(saltos) do
         if not hechos[i] and t >= s[1] and t < s[2] - 1 then
             hechos[i] = true
@@ -885,8 +876,8 @@ play() {
     opts+=(--stream-lavf-o=allowed_extensions=ALL)
     # Miruro trae varias pistas de audio: japonés primero.
     [ "$server" == "Miruro" ] && opts+=(--alang=ja,jpn,jp)
-    # Volumen de los ajustes (100 % si no se ha cambiado); se puede subir hasta el 200 %.
-    opts+=(--volume-max=200 --volume="$VOLUME")
+    # Empieza al 100 % y se puede subir hasta el 200 %.
+    opts+=(--volume-max=200 --volume=100)
     # Los enlaces ya son directos: sin yt-dlp, que solo retrasa si algo falla.
     opts+=(--ytdl=no)
 
@@ -919,9 +910,9 @@ play() {
                 # tope de volumen (100 %) y "reanudar" pisan el volumen. Por eso van como
                 # ajustes de IINA en la línea de órdenes (-clave valor): macOS solo los
                 # usa en esta ventana y no cambian los ajustes guardados de IINA.
-                iina_uo="(\"watch-later-options-remove\", \"volume\"), (\"input-ipc-server\", \"$IINA_SOCK\")"
+                iina_uo='("watch-later-options-remove", "volume")'
                 [ -n "$skip" ] && iina_uo+=", (\"scripts\", \"$skip\")"
-                nohup "$player" -maxVolume 200 -enableInitialVolume YES -initialVolume "$VOLUME" \
+                nohup "$player" -maxVolume 200 -enableInitialVolume YES -initialVolume 100 \
                     -enableAdvancedSettings YES -userOptions "($iina_uo)" \
                     --no-stdin --mpv-referrer="$referrer" "${iina_opts[@]}" \
                     --mpv-force-media-title="$title" "$link" >/dev/null 2>&1 &
@@ -958,65 +949,6 @@ play() {
 }
 
 # --- Historial ---------------------------------------------------------------
-
-# --- Ajustes -----------------------------------------------------------------
-
-load_settings() {
-    local k v
-    [ -f "$SETTINGS_FILE" ] || return 0
-    while IFS='=' read -r k v; do
-        v="${v%$'\r'}"
-        case "$k" in
-            volumen) [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 10 ] && [ "$v" -le 200 ] && VOLUME="$v" ;;
-            saltar)  [ "$v" == 1 ] && SKIP=1 ;;
-        esac
-    done < "$SETTINGS_FILE"
-}
-
-save_settings() {
-    printf 'volumen=%s\nsaltar=%s\n' "$VOLUME" "$SKIP" > "$SETTINGS_FILE"
-}
-
-# Manda órdenes JSON al IINA abierto por su canal de control (si lo hay).
-iina_send() {
-    [ "$ENV" == macos ] && [ -S "$IINA_SOCK" ] || return 0
-    "$PYTHON" -c '
-import socket, sys
-try:
-    s = socket.socket(socket.AF_UNIX)
-    s.settimeout(1)
-    s.connect(sys.argv[1])
-    for c in sys.argv[2:]:
-        s.sendall((c + "\n").encode())
-    s.close()
-except OSError:
-    pass
-' "$IINA_SOCK" "$@" 2>/dev/null
-}
-
-# Menú Ajustes (después de ver un episodio). Se guardan para la próxima vez; en
-# IINA cambian también el episodio abierto y en mpv valen desde el siguiente.
-settings_menu() {
-    local op v
-    while :; do
-        op="$(printf '%s\n' "Volumen: $VOLUME %" \
-            "Saltar opening y ending: $([ "$SKIP" == 1 ] && echo sí || echo no)" "Volver" \
-            | fzf --prompt="Ajustes > " --reverse --cycle --height=~7 --border)"
-        case "$op" in
-            Volumen*)
-                v="$(printf '%s\n' 50 75 100 125 150 175 200 \
-                    | fzf --prompt="Volumen al empezar (ahora $VOLUME %) > " --reverse --cycle --height=~11 --border)"
-                [ -n "$v" ] && VOLUME="$v" && iina_send "{\"command\":[\"set_property\",\"volume\",$VOLUME]}"
-                ;;
-            Saltar*)
-                SKIP=$((1 - SKIP))
-                iina_send "{\"command\":[\"script-message\",\"ani-neko-saltar\",\"$SKIP\"]}"
-                ;;
-            *) return ;;
-        esac
-        save_settings
-    done
-}
 
 init_history() {
     mkdir -p "$HISTORY_DIR"
@@ -1191,10 +1123,10 @@ watch_episodes() {
             IFS=$'\t' read -r link referrer server <<< "$resolved"
         fi
 
-        # El script va siempre (apagado si no toca saltar): así en IINA se puede
-        # encender desde Ajustes con el episodio ya abierto.
-        skip="$(skip_script "$ep")" || {
-            [ "$SKIP" == 1 ] && echo -e "${YELLOW}AniSkip no tiene los tiempos del opening de este episodio.${NC}"; }
+        skip=""
+        if [ "$SKIP" == 1 ]; then
+            skip="$(skip_script "$ep")" || echo -e "${YELLOW}AniSkip no tiene los tiempos del opening de este episodio.${NC}"
+        fi
 
         clear
         if [ "$RAW" == 1 ]; then
@@ -1224,15 +1156,11 @@ watch_episodes() {
             echo -e "${GREEN}Era el último episodio disponible.${NC}"
         fi
 
-        # La lista se ve de abajo arriba: Ajustes queda justo encima de Atras.
+        # La lista se ve de abajo arriba: Descargar queda justo encima de Atras.
         # Se baja igual que se está viendo (con o sin subtítulos).
         while :; do
-            op="$(printf '%s\n' Atras Ajustes Descargar Retroceder Siguiente \
-                | fzf --prompt="Selecciona una opción: " --height=9 --border --info=inline --margin=1,1,0,0)"
-            if [ "$op" == Ajustes ]; then
-                settings_menu
-                continue
-            fi
+            op="$(printf '%s\n' Atras Descargar Retroceder Siguiente \
+                | fzf --prompt="Selecciona una opción: " --height=8 --border --info=inline --margin=1,1,0,0)"
             [ "$op" != Descargar ] && break
             spec="$(ask_episodes "$ep")" || continue
             check_dependencies ffmpeg ffprobe
@@ -1284,7 +1212,6 @@ arg1="$*"
 
 ENV="$(detect_env)"
 init_history
-load_settings
 
 if [ "$SHOW_HISTORY" == 1 ] || [ "$CLEAR_HISTORY" == 1 ]; then
     check_dependencies jq
@@ -1313,11 +1240,12 @@ check_update
 # Sin -d, -s, -a ni -r, al elegir episodio sale el menú de acciones.
 ASK_ACTION=0
 [ "$DOWNLOAD$RAW$AUTO" == "000" ] && [ -z "$RANGE" ] && ASK_ACTION=1
+CLI_SKIP="$SKIP"
 
 while :; do
     choose
     if [ "$ASK_ACTION" == 1 ] && [ "$PICKED" == 1 ]; then
-        DOWNLOAD=0 RAW=0 AUTO=0 RANGE=""
+        DOWNLOAD=0 RAW=0 AUTO=0 SKIP="$CLI_SKIP" RANGE=""
         choose_action || continue
     fi
     if [ "$DOWNLOAD" == 1 ]; then

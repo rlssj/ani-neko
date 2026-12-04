@@ -184,7 +184,7 @@ mkdir -p ~/.local/bin && install -m 755 ani-neko ~/.local/bin/ani-neko
 
 ## Uso
 
-No hace falta aprender opciones: al elegir un episodio puedes **Ver** o **Ver sin subtítulos** (con Enter se ve como siempre). Después sale un menú con **Siguiente**, **Retroceder**, **Descargar** y **Atrás**. **Descargar** te pregunta qué episodios bajar, con el que estabas viendo ya escrito: Enter para ese, o escribe `1-12` o `1-2 4-5`. Se baja igual que lo estabas viendo, con o sin subtítulos.
+No hace falta aprender opciones: al elegir un episodio puedes **Ver** o **Ver sin subtítulos** (con Enter se ve como siempre). Después sale un menú con **Siguiente**, **Retroceder**, **Descargar**, **Ajustes** y **Atrás**. En **Ajustes** cambias la carpeta de descargas, ves el historial y quitas animes de él, y en Mac eliges el reproductor (IINA o mpv). Se guarda en `~/ani-es/ajustes`. **Descargar** te pregunta qué episodios bajar, con el que estabas viendo ya escrito: Enter para ese, o escribe `1-12` o `1-2 4-5`. Se baja igual que lo estabas viendo, con o sin subtítulos.
 
 Si prefieres hacerlo de una vez desde la terminal:
 

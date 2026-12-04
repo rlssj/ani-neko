@@ -64,7 +64,7 @@ ani-neko -d -r "1-2 4-5" frieren  # downloads 1, 2, 4 and 5
 ani-neko -l            # shows your history (-D clears it)
 ```
 
-After picking an episode you choose **Ver** (watch) or **Ver sin subtítulos** (watch without subtitles); Enter just plays it. After each episode you pick **Siguiente** (next), **Retroceder** (previous), **Descargar** (download) or **Atras** (back to search). Download asks which episodes, with the current one already typed: press Enter, or type `1-12` or `1-2 4-5`. It downloads the same video you were watching. Volume starts at 100 % and goes up to 200 % with the `0` key. Downloads go to your system's Downloads folder (`ani-neko/<anime>`), or to `-o <dir>` / `ANI_NEKO_DOWNLOAD_DIR`. To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
+After picking an episode you choose **Ver** (watch) or **Ver sin subtítulos** (watch without subtitles); Enter just plays it. After each episode you pick **Siguiente** (next), **Retroceder** (previous), **Descargar** (download), **Ajustes** (settings: download folder, history, and IINA or mpv on macOS) or **Atras** (back to search). Download asks which episodes, with the current one already typed: press Enter, or type `1-12` or `1-2 4-5`. It downloads the same video you were watching. Volume starts at 100 % and goes up to 200 % with the `0` key. Downloads go to your system's Downloads folder (`ani-neko/<anime>`), or to `-o <dir>` / `ANI_NEKO_DOWNLOAD_DIR`. To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
 
 ## Features
 

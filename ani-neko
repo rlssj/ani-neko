@@ -26,6 +26,10 @@ UPDATE_URL="https://raw.githubusercontent.com/rlssj/ani-neko/refs/heads/main/ani
 # Historial: {"Anime": {"last_cap": 3, "progress": "00:12:34", "updated": 1700000000}}
 HISTORY_DIR="$HOME/ani-es"
 HISTORY_FILE="$HISTORY_DIR/history.json"
+# Ajustes que se guardan (menú Ajustes): "carpeta=/ruta" y "reproductor=iina|mpv".
+SETTINGS_FILE="$HISTORY_DIR/ajustes"
+SET_DIR=""      # carpeta de descargas elegida en Ajustes
+SET_PLAYER=""   # reproductor elegido en Ajustes (macOS)
 
 # Windows (Git Bash): Scoop instala Python como "python" y "python3"; si solo
 # hay "python" (o el python3 falso de la Microsoft Store), se usa ese.
@@ -66,6 +70,7 @@ show_help() {
     echo ""
     echo "    Al elegir un episodio puedes verlo con o sin subtitulos. Despues, en el menu,"
     echo "    Descargar baja ese episodio u otros (3, 1-12, 1-2 4-5)."
+    echo "    En Ajustes: carpeta de descargas, historial y reproductor (IINA o mpv en Mac)."
     echo "    Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren | ani-neko -a -k frieren"
     echo "    Volumen: empieza en 100 % y sube hasta 200 % con la tecla 0 (9 lo baja)."
     echo ""
@@ -534,6 +539,7 @@ download_dir() {
     local base="" win
     if [ -n "$OUT_DIR" ]; then printf '%s\n' "$OUT_DIR"; return; fi
     if [ -n "${ANI_NEKO_DOWNLOAD_DIR:-}" ]; then printf '%s\n' "$ANI_NEKO_DOWNLOAD_DIR"; return; fi
+    if [ -n "$SET_DIR" ]; then printf '%s\n' "$SET_DIR"; return; fi
     case "$ENV" in
         windows) base="$(cygpath -u "$USERPROFILE")/Downloads" ;;
         wsl)
@@ -843,8 +849,9 @@ download_episodes() {
 # Reproductor en macOS: IINA (como ani-cli) y, si no está, mpv.
 # Se puede forzar con ANI_NEKO_PLAYER=mpv.
 macos_player() {
-    local p
-    for p in ${ANI_NEKO_PLAYER:-} iina /Applications/IINA.app/Contents/MacOS/iina-cli mpv; do
+    local p list="iina /Applications/IINA.app/Contents/MacOS/iina-cli mpv"
+    [ "$SET_PLAYER" == mpv ] && list="mpv iina /Applications/IINA.app/Contents/MacOS/iina-cli"
+    for p in ${ANI_NEKO_PLAYER:-} $list; do
         command -v "$p" >/dev/null 2>&1 && { printf '%s\n' "$p"; return 0; }
     done
     return 1
@@ -971,6 +978,119 @@ get_progress() {
 # Último anime visto (el de fecha más reciente; los guardados sin fecha cuentan como antiguos).
 last_anime() {
     history_query 'to_entries | sort_by(.value.updated // 0) | last | .key // ""'
+}
+
+# --- Ajustes -----------------------------------------------------------------
+
+load_settings() {
+    local k v
+    [ -f "$SETTINGS_FILE" ] || return 0
+    while IFS='=' read -r k v; do
+        v="${v%$'\r'}"
+        case "$k" in
+            carpeta)     SET_DIR="$v" ;;
+            reproductor) [ "$v" == iina ] || [ "$v" == mpv ] && SET_PLAYER="$v" ;;
+        esac
+    done < "$SETTINGS_FILE"
+}
+
+save_settings() {
+    {
+        [ -n "$SET_DIR" ] && printf 'carpeta=%s\n' "$SET_DIR"
+        [ -n "$SET_PLAYER" ] && printf 'reproductor=%s\n' "$SET_PLAYER"
+    } > "$SETTINGS_FILE"
+}
+
+# Nombre corto del reproductor que se usará en macOS.
+player_name() {
+    case "$(basename "$(macos_player)")" in
+        mpv) echo mpv ;;
+        *)   echo IINA ;;
+    esac
+}
+
+# Cambia la carpeta de descargas: sale escrita la actual; vacía = la de siempre.
+settings_folder() {
+    local dir
+    # Esc (130) cancela; Enter sale con 1 porque no hay nada que elegir, solo escribir.
+    dir="$(fzf --print-query --query="$(download_dir)" --prompt="Carpeta: " \
+        --header="Enter para guardar · Borra todo y Enter para volver a Descargas/ani-neko" \
+        --height=5 --border --info=hidden < /dev/null)"
+    [ $? -gt 1 ] && return
+    dir="$(printf '%s\n' "$dir" | head -n 1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    case "$dir" in "~") dir="$HOME" ;; "~/"*) dir="$HOME/${dir#\~/}" ;; esac
+    # Rutas de Windows (C:\...) en Git Bash o WSL.
+    if [[ "$dir" =~ ^[A-Za-z]:[\\/] ]]; then
+        case "$ENV" in
+            windows) dir="$(cygpath -u "$dir")" ;;
+            wsl)     dir="$(wslpath -u "$dir")" ;;
+        esac
+    fi
+    if [ -z "$dir" ]; then
+        SET_DIR=""
+    elif mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ]; then
+        SET_DIR="$dir"
+    else
+        echo -e "${RED}No se puede usar esa carpeta:${NC} $dir"
+        return
+    fi
+    save_settings
+}
+
+# Historial: Enter en un anime lo borra (pregunta antes).
+settings_history() {
+    local line anime confirm
+    while :; do
+        line="$( { printf '%s\n' "Volver" "Borrar todo el historial"
+            history_query 'to_entries | sort_by(-(.value.updated // 0)) | .[]
+                | "\(.key)  ·  ep \(.value.last_cap)  ·  \(.value.progress // "00:00:00")"'; } \
+            | fzf --prompt="Historial > " --header="Enter en un anime para quitarlo" \
+                --reverse --cycle --height=~20 --border)"
+        case "$line" in
+            ""|Volver) return ;;
+            "Borrar todo el historial")
+                confirm="$(printf '%s\n' No Sí | fzf --prompt="¿Borrar todo el historial? " --reverse --height=~4 --border)"
+                [ "$confirm" == Sí ] && echo "{}" > "$HISTORY_FILE"
+                ;;
+            *)
+                anime="${line%%  ·  ep *}"
+                confirm="$(printf '%s\n' No Sí | fzf --prompt="¿Quitar $anime? " --reverse --height=~4 --border)"
+                if [ "$confirm" == Sí ]; then
+                    local tmp
+                    tmp="$(mktemp)"
+                    jq --arg anime "$anime" 'del(.[$anime])' "$HISTORY_FILE" > "$tmp" && mv "$tmp" "$HISTORY_FILE"
+                fi
+                ;;
+        esac
+    done
+}
+
+# Menú Ajustes (después de ver un episodio). Se guarda en ~/ani-es/ajustes.
+# El reproductor solo sale en macOS con IINA y mpv instalados (si no, no hay qué elegir).
+settings_menu() {
+    local op items v
+    while :; do
+        items=("Carpeta de descargas: $(download_dir)" "Historial")
+        if [ "$ENV" == macos ] && command -v mpv >/dev/null 2>&1 \
+            && { command -v iina >/dev/null 2>&1 || [ -x /Applications/IINA.app/Contents/MacOS/iina-cli ]; }; then
+            items+=("Reproductor: $(player_name)")
+        fi
+        op="$(printf '%s\n' "${items[@]}" "Volver" | fzf --prompt="Ajustes > " --reverse --cycle --height=~8 --border)"
+        case "$op" in
+            Carpeta*)     settings_folder ;;
+            Historial)    settings_history ;;
+            Reproductor*)
+                v="$(printf '%s\n' IINA mpv | fzf --prompt="Reproductor (ahora $(player_name)) > " --reverse --cycle --height=~5 --border)"
+                case "$v" in
+                    IINA) SET_PLAYER=iina ;;
+                    mpv)  SET_PLAYER=mpv ;;
+                    *)    continue ;;
+                esac
+                save_settings
+                ;;
+            *) return ;;
+        esac
+    done
 }
 
 show_history() {
@@ -1156,11 +1276,15 @@ watch_episodes() {
             echo -e "${GREEN}Era el último episodio disponible.${NC}"
         fi
 
-        # La lista se ve de abajo arriba: Descargar queda justo encima de Atras.
+        # La lista se ve de abajo arriba: Ajustes queda justo encima de Atras.
         # Se baja igual que se está viendo (con o sin subtítulos).
         while :; do
-            op="$(printf '%s\n' Atras Descargar Retroceder Siguiente \
-                | fzf --prompt="Selecciona una opción: " --height=8 --border --info=inline --margin=1,1,0,0)"
+            op="$(printf '%s\n' Atras Ajustes Descargar Retroceder Siguiente \
+                | fzf --prompt="Selecciona una opción: " --height=9 --border --info=inline --margin=1,1,0,0)"
+            if [ "$op" == Ajustes ]; then
+                settings_menu
+                continue
+            fi
             [ "$op" != Descargar ] && break
             spec="$(ask_episodes "$ep")" || continue
             check_dependencies ffmpeg ffprobe
@@ -1212,6 +1336,7 @@ arg1="$*"
 
 ENV="$(detect_env)"
 init_history
+load_settings
 
 if [ "$SHOW_HISTORY" == 1 ] || [ "$CLEAR_HISTORY" == 1 ]; then
     check_dependencies jq

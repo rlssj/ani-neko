@@ -26,6 +26,8 @@ UPDATE_URL="https://raw.githubusercontent.com/rlssj/ani-neko/refs/heads/main/ani
 # Historial: {"Anime": {"last_cap": 3, "progress": "00:12:34", "updated": 1700000000}}
 HISTORY_DIR="$HOME/ani-es"
 HISTORY_FILE="$HISTORY_DIR/history.json"
+# Ajustes que se guardan entre sesiones (menú Ajustes): "volumen=150", "saltar=1".
+SETTINGS_FILE="$HISTORY_DIR/ajustes"
 
 # Windows (Git Bash): Scoop instala Python como "python" y "python3"; si solo
 # hay "python" (o el python3 falso de la Microsoft Store), se usa ese.
@@ -37,7 +39,8 @@ esac
 CONTINUE=0      # -c
 DOWNLOAD=0      # -d
 RAW=0           # -s: japonés sin subtítulos
-SKIP=0          # -k: saltar opening y ending
+SKIP=0          # -k: saltar opening y ending (o el ajuste guardado)
+VOLUME=100      # volumen al empezar (ajuste, hasta 200)
 AUTO=0          # -a: siguiente episodio sin menú
 RANGE=""        # -r 1-12 o "1-2 4-5"
 PART_FILE=""    # descarga a medias (se borra si se corta)
@@ -67,7 +70,8 @@ show_help() {
     echo "    Al elegir un episodio puedes verlo con o sin subtitulos. Despues, en el menu,"
     echo "    Descargar baja ese episodio u otros (3, 1-12, 1-2 4-5)."
     echo "    Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren | ani-neko -a -k frieren"
-    echo "    Volumen: empieza en 100 % y sube hasta 200 % con la tecla 0 (9 lo baja)."
+    echo "    En Ajustes (menu de despues del episodio): volumen hasta 200 % y saltar opening."
+    echo "    Volumen: tambien sube hasta 200 % con la tecla 0 (9 lo baja)."
     echo ""
     echo "    Fuentes: AnimeAV1 (ver, subtitulos dentro del video) y Miruro (descargas y -s)"
     echo ""
@@ -876,8 +880,8 @@ play() {
     opts+=(--stream-lavf-o=allowed_extensions=ALL)
     # Miruro trae varias pistas de audio: japonés primero.
     [ "$server" == "Miruro" ] && opts+=(--alang=ja,jpn,jp)
-    # Empieza al 100 % y se puede subir hasta el 200 %.
-    opts+=(--volume=100 --volume-max=200)
+    # Volumen de los ajustes (100 % si no se ha cambiado); se puede subir hasta el 200 %.
+    opts+=(--volume="$VOLUME" --volume-max=200)
     # Los enlaces ya son directos: sin yt-dlp, que solo retrasa si algo falla.
     opts+=(--ytdl=no)
 
@@ -940,6 +944,45 @@ play() {
 }
 
 # --- Historial ---------------------------------------------------------------
+
+# --- Ajustes -----------------------------------------------------------------
+
+load_settings() {
+    local k v
+    [ -f "$SETTINGS_FILE" ] || return 0
+    while IFS='=' read -r k v; do
+        v="${v%$'\r'}"
+        case "$k" in
+            volumen) [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 10 ] && [ "$v" -le 200 ] && VOLUME="$v" ;;
+            saltar)  [ "$v" == 1 ] && SKIP=1 ;;
+        esac
+    done < "$SETTINGS_FILE"
+}
+
+save_settings() {
+    printf 'volumen=%s\nsaltar=%s\n' "$VOLUME" "$SKIP" > "$SETTINGS_FILE"
+}
+
+# Menú Ajustes (después de ver un episodio). Los cambios valen desde el
+# siguiente episodio y se guardan para la próxima vez.
+settings_menu() {
+    local op v
+    while :; do
+        op="$(printf '%s\n' "Volumen: $VOLUME %" \
+            "Saltar opening y ending: $([ "$SKIP" == 1 ] && echo sí || echo no)" "Volver" \
+            | fzf --prompt="Ajustes > " --reverse --cycle --height=~7 --border)"
+        case "$op" in
+            Volumen*)
+                v="$(printf '%s\n' 50 75 100 125 150 175 200 \
+                    | fzf --prompt="Volumen al empezar (ahora $VOLUME %) > " --reverse --cycle --height=~11 --border)"
+                [ -n "$v" ] && VOLUME="$v"
+                ;;
+            Saltar*) SKIP=$((1 - SKIP)) ;;
+            *) return ;;
+        esac
+        save_settings
+    done
+}
 
 init_history() {
     mkdir -p "$HISTORY_DIR"
@@ -1147,11 +1190,15 @@ watch_episodes() {
             echo -e "${GREEN}Era el último episodio disponible.${NC}"
         fi
 
-        # La lista se ve de abajo arriba: Descargar queda justo encima de Atras.
+        # La lista se ve de abajo arriba: Ajustes queda justo encima de Atras.
         # Se baja igual que se está viendo (con o sin subtítulos).
         while :; do
-            op="$(printf '%s\n' Atras Descargar Retroceder Siguiente \
-                | fzf --prompt="Selecciona una opción: " --height=8 --border --info=inline --margin=1,1,0,0)"
+            op="$(printf '%s\n' Atras Ajustes Descargar Retroceder Siguiente \
+                | fzf --prompt="Selecciona una opción: " --height=9 --border --info=inline --margin=1,1,0,0)"
+            if [ "$op" == Ajustes ]; then
+                settings_menu
+                continue
+            fi
             [ "$op" != Descargar ] && break
             spec="$(ask_episodes "$ep")" || continue
             check_dependencies ffmpeg ffprobe
@@ -1203,6 +1250,7 @@ arg1="$*"
 
 ENV="$(detect_env)"
 init_history
+load_settings
 
 if [ "$SHOW_HISTORY" == 1 ] || [ "$CLEAR_HISTORY" == 1 ]; then
     check_dependencies jq
@@ -1231,12 +1279,11 @@ check_update
 # Sin -d, -s, -a ni -r, al elegir episodio sale el menú de acciones.
 ASK_ACTION=0
 [ "$DOWNLOAD$RAW$AUTO" == "000" ] && [ -z "$RANGE" ] && ASK_ACTION=1
-CLI_SKIP="$SKIP"
 
 while :; do
     choose
     if [ "$ASK_ACTION" == 1 ] && [ "$PICKED" == 1 ]; then
-        DOWNLOAD=0 RAW=0 AUTO=0 SKIP="$CLI_SKIP" RANGE=""
+        DOWNLOAD=0 RAW=0 AUTO=0 RANGE=""
         choose_action || continue
     fi
     if [ "$DOWNLOAD" == 1 ]; then

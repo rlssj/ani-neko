@@ -12,7 +12,7 @@
         "extras/mpv"
     ],
     "url": "https://raw.githubusercontent.com/rlssj/ani-neko/v4.1.0/ani-neko",
-    "hash": "64cfe3cd118d319bc853487172900282d2c955e402f1b31402ebb7a3a4431e08",
+    "hash": "f9a782652adc58ac10db566d4218cbcecc96d9125389b5e3973c743f3a18fe4d",
     "bin": "ani-neko",
     "post_install": [
         "# El atajo .cmd de Scoop llama a 'bash', que puede ser el de WSL. Se apunta al bash de Git for Windows.",

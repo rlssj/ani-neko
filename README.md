@@ -184,7 +184,7 @@ mkdir -p ~/.local/bin && install -m 755 ani-neko ~/.local/bin/ani-neko
 
 ## Uso
 
-No hace falta aprender opciones: al elegir un episodio puedes **Ver** o **Ver sin subtítulos** (con Enter se ve como siempre). Después sale un menú con **Siguiente**, **Retroceder**, **Descargar** y **Atrás**. **Descargar** te pregunta qué episodios bajar, con el que estabas viendo ya escrito: Enter para ese, o escribe `1-12` o `1-2 4-5`. Se baja igual que lo estabas viendo, con o sin subtítulos.
+No hace falta aprender opciones: al elegir un episodio puedes **Ver** o **Ver sin subtítulos** (con Enter se ve como siempre). Después sale un menú con **Siguiente**, **Retroceder**, **Descargar**, **Ajustes** y **Atrás**. En **Ajustes** eliges el volumen (hasta el 200 %) y si se salta el opening y el ending; se guardan para la próxima vez. **Descargar** te pregunta qué episodios bajar, con el que estabas viendo ya escrito: Enter para ese, o escribe `1-12` o `1-2 4-5`. Se baja igual que lo estabas viendo, con o sin subtítulos.
 
 Si prefieres hacerlo de una vez desde la terminal:
 
@@ -214,7 +214,7 @@ ani-neko -D                  # borra el historial (pregunta antes)
 | `-o`, `--carpeta` | Carpeta de descargas. Por defecto `Descargas/ani-neko/<anime>` de tu sistema (también con `ANI_NEKO_DOWNLOAD_DIR`). |
 | `-l`, `--historial` / `-D`, `--borrar-historial` | Ver o borrar el historial. |
 
-El volumen empieza al 100 % y sube hasta el 200 % con la tecla `0` (la `9` lo baja). Para forzar mpv en macOS: `ANI_NEKO_PLAYER=mpv ani-neko`; con IINA, `-a` y `-r` usan mpv si lo tienes, porque IINA no avisa cuando acaba el episodio.
+El volumen empieza al 100 % (o el que pongas en Ajustes) y en el reproductor sube hasta el 200 % con la tecla `0` (la `9` lo baja). Para forzar mpv en macOS: `ANI_NEKO_PLAYER=mpv ani-neko`; con IINA, `-a` y `-r` usan mpv si lo tienes, porque IINA no avisa cuando acaba el episodio.
 
 ## Qué hace
 

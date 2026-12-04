@@ -881,7 +881,7 @@ play() {
     # Miruro trae varias pistas de audio: japonés primero.
     [ "$server" == "Miruro" ] && opts+=(--alang=ja,jpn,jp)
     # Volumen de los ajustes (100 % si no se ha cambiado); se puede subir hasta el 200 %.
-    opts+=(--volume="$VOLUME" --volume-max=200)
+    opts+=(--volume-max=200 --volume="$VOLUME")
     # Los enlaces ya son directos: sin yt-dlp, que solo retrasa si algo falla.
     opts+=(--ytdl=no)
 
@@ -907,9 +907,18 @@ play() {
                 [ -n "$progress" ] && [ "$progress" != "00:00:00" ] && [ "$progress" != "0" ] \
                     && iina_opts+=(--mpv-start="$progress")
                 for o in "${opts[@]}"; do
+                    case "$o" in --volume=*|--volume-max=*|--script=*) continue ;; esac
                     iina_opts+=("--mpv-${o#--}")
                 done
-                nohup "$player" --no-stdin --mpv-referrer="$referrer" "${iina_opts[@]}" \
+                # IINA aplica las --mpv- con mpv ya arrancado: así no carga scripts, y su
+                # tope de volumen (100 %) y "reanudar" pisan el volumen. Por eso van como
+                # ajustes de IINA en la línea de órdenes (-clave valor): macOS solo los
+                # usa en esta ventana y no cambian los ajustes guardados de IINA.
+                iina_uo='("watch-later-options-remove", "volume")'
+                [ -n "$skip" ] && iina_uo+=", (\"scripts\", \"$skip\")"
+                nohup "$player" -maxVolume 200 -enableInitialVolume YES -initialVolume "$VOLUME" \
+                    -enableAdvancedSettings YES -userOptions "($iina_uo)" \
+                    --no-stdin --mpv-referrer="$referrer" "${iina_opts[@]}" \
                     --mpv-force-media-title="$title" "$link" >/dev/null 2>&1 &
                 pos="00:00:00"
             fi

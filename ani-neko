@@ -28,6 +28,8 @@ HISTORY_DIR="$HOME/ani-es"
 HISTORY_FILE="$HISTORY_DIR/history.json"
 # Ajustes que se guardan entre sesiones (menú Ajustes): "volumen=150", "saltar=1".
 SETTINGS_FILE="$HISTORY_DIR/ajustes"
+# Canal de control del IINA abierto (macOS): Ajustes cambia el episodio en marcha.
+IINA_SOCK="$HISTORY_DIR/iina.sock"
 
 # Windows (Git Bash): Scoop instala Python como "python" y "python3"; si solo
 # hay "python" (o el python3 falso de la Microsoft Store), se usa ese.
@@ -517,8 +519,11 @@ local saltos = {
 $ranges
 }
 local hechos = {}
+local activo = $([ "$SKIP" == 1 ] && echo true || echo false)
+-- ani-neko lo enciende o apaga desde Ajustes con el episodio abierto (IINA).
+mp.register_script_message("ani-neko-saltar", function(v) activo = (v == "1") end)
 mp.observe_property("time-pos", "number", function(_, t)
-    if not t then return end
+    if not t or not activo then return end
     for i, s in ipairs(saltos) do
         if not hechos[i] and t >= s[1] and t < s[2] - 1 then
             hechos[i] = true
@@ -914,7 +919,7 @@ play() {
                 # tope de volumen (100 %) y "reanudar" pisan el volumen. Por eso van como
                 # ajustes de IINA en la línea de órdenes (-clave valor): macOS solo los
                 # usa en esta ventana y no cambian los ajustes guardados de IINA.
-                iina_uo='("watch-later-options-remove", "volume")'
+                iina_uo="(\"watch-later-options-remove\", \"volume\"), (\"input-ipc-server\", \"$IINA_SOCK\")"
                 [ -n "$skip" ] && iina_uo+=", (\"scripts\", \"$skip\")"
                 nohup "$player" -maxVolume 200 -enableInitialVolume YES -initialVolume "$VOLUME" \
                     -enableAdvancedSettings YES -userOptions "($iina_uo)" \
@@ -972,8 +977,25 @@ save_settings() {
     printf 'volumen=%s\nsaltar=%s\n' "$VOLUME" "$SKIP" > "$SETTINGS_FILE"
 }
 
-# Menú Ajustes (después de ver un episodio). Los cambios valen desde el
-# siguiente episodio y se guardan para la próxima vez.
+# Manda órdenes JSON al IINA abierto por su canal de control (si lo hay).
+iina_send() {
+    [ "$ENV" == macos ] && [ -S "$IINA_SOCK" ] || return 0
+    "$PYTHON" -c '
+import socket, sys
+try:
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(1)
+    s.connect(sys.argv[1])
+    for c in sys.argv[2:]:
+        s.sendall((c + "\n").encode())
+    s.close()
+except OSError:
+    pass
+' "$IINA_SOCK" "$@" 2>/dev/null
+}
+
+# Menú Ajustes (después de ver un episodio). Se guardan para la próxima vez; en
+# IINA cambian también el episodio abierto y en mpv valen desde el siguiente.
 settings_menu() {
     local op v
     while :; do
@@ -984,9 +1006,12 @@ settings_menu() {
             Volumen*)
                 v="$(printf '%s\n' 50 75 100 125 150 175 200 \
                     | fzf --prompt="Volumen al empezar (ahora $VOLUME %) > " --reverse --cycle --height=~11 --border)"
-                [ -n "$v" ] && VOLUME="$v"
+                [ -n "$v" ] && VOLUME="$v" && iina_send "{\"command\":[\"set_property\",\"volume\",$VOLUME]}"
                 ;;
-            Saltar*) SKIP=$((1 - SKIP)) ;;
+            Saltar*)
+                SKIP=$((1 - SKIP))
+                iina_send "{\"command\":[\"script-message\",\"ani-neko-saltar\",\"$SKIP\"]}"
+                ;;
             *) return ;;
         esac
         save_settings
@@ -1166,10 +1191,10 @@ watch_episodes() {
             IFS=$'\t' read -r link referrer server <<< "$resolved"
         fi
 
-        skip=""
-        if [ "$SKIP" == 1 ]; then
-            skip="$(skip_script "$ep")" || echo -e "${YELLOW}AniSkip no tiene los tiempos del opening de este episodio.${NC}"
-        fi
+        # El script va siempre (apagado si no toca saltar): así en IINA se puede
+        # encender desde Ajustes con el episodio ya abierto.
+        skip="$(skip_script "$ep")" || {
+            [ "$SKIP" == 1 ] && echo -e "${YELLOW}AniSkip no tiene los tiempos del opening de este episodio.${NC}"; }
 
         clear
         if [ "$RAW" == 1 ]; then

@@ -913,14 +913,14 @@ play() {
                     case "$o" in --volume=*|--volume-max=*|--script=*) continue ;; esac
                     iina_opts+=("--mpv-${o#--}")
                 done
-                # IINA aplica las --mpv- con mpv ya arrancado: así no carga scripts, y su
-                # tope de volumen (100 %) y "reanudar" pisan el volumen. Por eso van como
-                # ajustes de IINA en la línea de órdenes (-clave valor): macOS solo los
-                # usa en esta ventana y no cambian los ajustes guardados de IINA.
-                iina_uo='("watch-later-options-remove", "volume")'
-                [ -n "$skip" ] && iina_uo+=", (\"scripts\", \"$skip\")"
-                nohup "$player" -maxVolume 200 -enableInitialVolume YES -initialVolume 100 \
-                    -enableAdvancedSettings YES -userOptions "($iina_uo)" \
+                # IINA aplica las --mpv- con mpv ya arrancado: así no carga scripts y su
+                # tope de volumen (100 %) manda. Por eso van como ajustes de IINA en la
+                # línea de órdenes (-clave valor): macOS solo los usa en esta ventana y no
+                # cambian los ajustes guardados de IINA. El script (-k) va en "scripts":
+                # libmpv no acepta ahí los nombres con sufijo (-append, -remove...).
+                iina_prefs=(-maxVolume 200 -enableInitialVolume YES -initialVolume 100)
+                [ -n "$skip" ] && iina_prefs+=(-enableAdvancedSettings YES -userOptions "((\"scripts\", \"$skip\"))")
+                nohup "$player" "${iina_prefs[@]}" \
                     --no-stdin --mpv-referrer="$referrer" "${iina_opts[@]}" \
                     --mpv-force-media-title="$title" "$link" >/dev/null 2>&1 &
                 pos="00:00:00"

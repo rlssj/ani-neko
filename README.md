@@ -184,7 +184,7 @@ mkdir -p ~/.local/bin && install -m 755 ani-neko ~/.local/bin/ani-neko
 
 ## Uso
 
-No hace falta aprender opciones: al elegir un episodio sale un menú con **Ver**, **Ver sin subtítulos**, **Maratón** (sigue solo y salta el opening), **Descargar**, **Descargar sin subtítulos** y **Descargar varios episodios**. Con Enter se ve como siempre. Al acabar un episodio puedes elegir **Siguiente**, **Retroceder**, **Atrás** o **Descargar este episodio**.
+No hace falta aprender opciones: al elegir un episodio puedes **Ver** o **Ver sin subtítulos** (con Enter se ve como siempre). Después sale un menú con **Siguiente**, **Retroceder**, **Descargar** y **Atrás**. **Descargar** te pregunta qué episodios bajar, con el que estabas viendo ya escrito: Enter para ese, o escribe `1-12` o `1-2 4-5`. Se baja igual que lo estabas viendo, con o sin subtítulos.
 
 Si prefieres hacerlo de una vez desde la terminal:
 
@@ -195,8 +195,9 @@ ani-neko -c                  # sigue el último anime que viste, en su episodio 
 ani-neko -c frieren          # sigue ese anime donde lo dejaste
 ani-neko -a -k frieren       # maratón: salta opening y ending y pasa solo al siguiente
 ani-neko -s frieren          # en japonés sin subtítulos
-ani-neko -d frieren          # descarga un episodio en 1080p con subtítulos en español
+ani-neko -d frieren          # descarga un episodio con subtítulos en español
 ani-neko -d -r 1-12 frieren  # descarga del 1 al 12
+ani-neko -d -r "1-2 4-5" frieren  # descarga el 1, 2, 4 y 5
 ani-neko -d -s -r 3 frieren  # descarga el 3 sin subtítulos
 ani-neko -l                  # lo que estás viendo (anime, episodio, minuto, fecha)
 ani-neko -D                  # borra el historial (pregunta antes)
@@ -205,9 +206,9 @@ ani-neko -D                  # borra el historial (pregunta antes)
 | Opción | Qué hace |
 |---|---|
 | `-c`, `--continue` | Sigue el último anime (o el que busques) en su episodio y minuto. |
-| `-d`, `--descargar` | Descarga en vez de reproducir: `.mkv` en 1080p con subtítulos en español que puedes quitar en el reproductor. |
+| `-d`, `--descargar` | Descarga en vez de reproducir: un `.mkv` igual que el que ves (subtítulos en español dentro del vídeo, normalmente en 1080p). |
 | `-s`, `--sin-subs` | Japonés sin subtítulos, para ver o, con `-d`, para descargar. |
-| `-r`, `--rango` | Varios episodios: `-r 5` o `-r 1-12`. Sin `-d` los ves seguidos. |
+| `-r`, `--rango` | Varios episodios: `-r 5`, `-r 1-12` o `-r "1-2 4-5"`. Sin `-d` los ves seguidos. |
 | `-a`, `--auto` | Al acabar un episodio empieza el siguiente sin pasar por el menú. Si cierras mpv antes del final, vuelve al menú. |
 | `-k`, `--saltar` | Salta opening y ending con [AniSkip](https://aniskip.com), si ese episodio está en su base de datos. |
 | `-o`, `--carpeta` | Carpeta de descargas. Por defecto `Descargas/ani-neko/<anime>` de tu sistema (también con `ANI_NEKO_DOWNLOAD_DIR`). |
@@ -219,8 +220,8 @@ El volumen empieza al 100 % y sube hasta el 200 % con la tecla `0` (la `9` lo ba
 
 - **Menú numerado** con temporadas, secuelas y *rewrites* de la franquicia (`1 Death Note`, `2 Death Note: Rewrite`…), como ani-cli.
 - **Japonés con subtítulos en español**. Si un episodio solo existe doblado, no lo reproduce. Con `-s`, japonés sin subtítulos.
-- **Descargas en 1080p** con los subtítulos en español como pista aparte (español de España si existe; nunca los "forzados", que solo traducen carteles). Comprueba que el episodio no se haya cortado y, si se corta, lo reintenta.
-- **Maratón**: pasa solo al siguiente episodio y salta opening y ending.
+- **Descargas rápidas**: baja los trozos del vídeo con varias conexiones a la vez y te enseña una sola línea con el porcentaje. El archivo es el mismo vídeo que ves (sin reescalados). Comprueba que el episodio no se haya cortado y, si se corta, lo reintenta.
+- **Maratón** (`-a -k`): pasa solo al siguiente episodio y salta opening y ending.
 - **Sigue donde lo dejaste**: guarda anime, episodio y minuto en `~/ani-es/history.json`.
 - **Varios servidores** (HLS, Voe, MP4Upload…) y, si uno falla, prueba el siguiente.
 - **Ligero**: un script de Bash con `curl`, `fzf`, `jq`, `python3`, `grep`, `sed`, `awk` y `ffmpeg`, más mpv o IINA para reproducir.
@@ -242,7 +243,7 @@ En Linux y WSL se borra también el historial (`~/ani-es`). Con brew y Scoop el 
 
 ## Aviso
 
-ani-neko es solo una interfaz de terminal para webs de streaming: no aloja ni distribuye contenido. Los datos salen de [AnimeAV1](https://animeav1.com) (ver) y de [Miruro](https://miruro.cx) (descargas y `-s`); los tiempos de opening y ending, de [AniSkip](https://aniskip.com).
+ani-neko es solo una interfaz de terminal para webs de streaming: no aloja ni distribuye contenido. Los datos salen de [AnimeAV1](https://animeav1.com) (ver) y de [Miruro](https://miruro.cx) (sin subtítulos, `-s`); los tiempos de opening y ending, de [AniSkip](https://aniskip.com).
 
 ## Hoja de ruta
 

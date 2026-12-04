@@ -39,7 +39,8 @@ DOWNLOAD=0      # -d
 RAW=0           # -s: japonés sin subtítulos
 SKIP=0          # -k: saltar opening y ending
 AUTO=0          # -a: siguiente episodio sin menú
-RANGE=""        # -r 1-12
+RANGE=""        # -r 1-12 o "1-2 4-5"
+PART_FILE=""    # descarga a medias (se borra si se corta)
 OUT_DIR=""      # -o carpeta de descargas
 progress="00:00:00"
 END_REASON=""
@@ -54,7 +55,7 @@ show_help() {
     echo "      -c, --continue          Sigue el ultimo anime visto (o el que busques) en el episodio y minuto guardados"
     echo "      -d, --descargar         Descarga en 1080p con subtitulos en español (se pueden quitar en el reproductor)"
     echo "      -s, --sin-subs          Japones sin subtitulos (para ver o, con -d, para descargar)"
-    echo "      -r, --rango 1-12        Varios episodios seguidos (con -d los descarga todos)"
+    echo "      -r, --rango 1-12        Varios episodios (5, 1-12, \"1-2 4-5\"); con -d los descarga"
     echo "      -a, --auto              Al acabar un episodio empieza el siguiente sin menu"
     echo "      -k, --saltar            Salta opening y ending (AniSkip)"
     echo "      -o, --carpeta DIR       Carpeta de descargas (por defecto Descargas/ani-neko)"
@@ -63,8 +64,9 @@ show_help() {
     echo "      -h, --help              Mostrar ayuda"
     echo "      -v, --version           Mostrar versión"
     echo ""
-    echo "    Sin opciones, al elegir un episodio sale un menu para ver, ver sin subtitulos,"
-    echo "    maraton o descargar. Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren"
+    echo "    Al elegir un episodio puedes verlo con o sin subtitulos. Despues, en el menu,"
+    echo "    Descargar baja ese episodio u otros (3, 1-12, 1-2 4-5)."
+    echo "    Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren | ani-neko -a -k frieren"
     echo "    Volumen: empieza en 100 % y sube hasta 200 % con la tecla 0 (9 lo baja)."
     echo ""
     echo "    Fuentes: AnimeAV1 (ver, subtitulos dentro del video) y Miruro (descargas y -s)"
@@ -93,7 +95,6 @@ detect_env() {
 check_dependencies() {
     local missing=() cmd pkg
 
-    echo "Checking dependencies..."
     for cmd in "$@"; do
         command -v "$cmd" &> /dev/null || missing+=("$cmd")
     done
@@ -439,18 +440,16 @@ miruro_sources() {
     miruro_fetch "$MIRURO/watch/$MIRURO_ID/x?ep=$1" | "$PYTHON" -c "$MIRURO_PY" episode | tr -d '\r'
 }
 
-# De un master.m3u8 saca "video<TAB>audio<TAB>altura": la variante más alta hasta
-# 1080p y el audio japonés si va aparte. Falla si el enlace no responde.
-pick_variant() {
-    local list
-    list="$(miruro_fetch -H "Referer: $2" ${3:+-H "Origin: $3"} "$1" | tr -d '\r')"
-    printf '%s' "$list" | grep -q '^#EXTM3U' || return 1
-    printf '%s\n' "$list" | awk -v master="$1" '
+# Lee un master.m3u8 por la entrada y saca "video<TAB>audio<TAB>altura": la
+# variante más alta hasta 1080p y el audio japonés si va aparte. $1 = su URL.
+master_variant() {
+    awk -v master="$1" '
         function abs(u,  base) {
             if (u ~ /^https?:\/\//) return u
             if (u ~ /^\//) { match(master, /^https?:\/\/[^\/]+/); return substr(master, 1, RLENGTH) u }
             base = master; sub(/[?].*$/, "", base); sub(/[^\/]*$/, "", base); return base u
         }
+        { sub(/\r$/, "") }
         /^#EXT-X-MEDIA:.*TYPE=AUDIO/ && match($0, /URI="[^"]+"/) {
             u = substr($0, RSTART + 5, RLENGTH - 6)
             if ($0 ~ /LANGUAGE="ja/ || (audio == "" && $0 ~ /DEFAULT=YES/)) audio = abs(u)
@@ -466,6 +465,14 @@ pick_variant() {
             else if (over != "") printf "%s\t%s\t%s\n", over, audio, overh
             else printf "%s\t\t\n", master
         }'
+}
+
+# master_variant de un enlace de Miruro. Falla si el enlace no responde.
+pick_variant() {
+    local list
+    list="$(miruro_fetch -H "Referer: $2" ${3:+-H "Origin: $3"} "$1" | tr -d '\r')"
+    printf '%s' "$list" | grep -q '^#EXTM3U' || return 1
+    printf '%s\n' "$list" | master_variant "$1"
 }
 
 # Primer enlace de Miruro que responde para un episodio: deja $link, $referrer,
@@ -547,144 +554,288 @@ safe_name() {
     printf '%s' "$1" | tr -d '\\/:*?"<>|' | sed 's/[[:space:].]*$//'
 }
 
-# ffmpeg_download salida video audio subtítulos ua referer [cabeceras extra "Nombre:valor,..."]
-ffmpeg_download() {
-    local out="$1" video="$2" audio="$3" subs="$4" ua="$5" referer="$6" extra="$7"
-    local headers h tmp n=1 input=() args=() maps=() curl_h=()
+# Reescribe la línea actual de la terminal (progreso de las descargas).
+status_line() {
+    printf '\r\033[K%s' "$1"
+}
 
-    headers="Referer: $referer"$'\r\n'
-    curl_h=(-H "Referer: $referer")
-    if [ -n "$extra" ]; then
-        while IFS= read -r h; do
-            [ -z "$h" ] && continue
-            headers+="${h/:/: }"$'\r\n'
-            curl_h+=(-H "${h/:/: }")
-        done <<< "$(printf '%s' "$extra" | tr ',' '\n')"
-    fi
-    input=(-user_agent "$ua" -headers "$headers")
-    # HLS con extensiones de segmento falsas (.html, .jpeg...).
-    if [[ "$video" == *m3u8* ]]; then
-        input+=(-allowed_extensions ALL)
-        ffmpeg -hide_banner -h demuxer=hls 2>/dev/null | grep -q extension_picky && input+=(-extension_picky 0)
-    fi
+# Suma de las duraciones (#EXTINF) de una lista HLS, en segundos.
+extinf_sum() {
+    tr -d '\r' | awk -F'[:,]' '/^#EXTINF/ { t += $2 } END { if (t > 0) printf "%d", t }'
+}
 
-    args=("${input[@]}" -i "$video")
-    maps=(-map 0:v:0)
-    if [ -n "$audio" ]; then
-        args+=("${input[@]}" -i "$audio"); maps+=(-map 1:a:0); n=2
-    else
-        maps+=(-map '0:a:0?')
-    fi
-    if [ -n "$subs" ]; then
-        args+=(-i "$(native_path "$subs" ffmpeg)")
-        maps+=(-map "$n:s:0" -metadata:s:s:0 language=spa -metadata:s:s:0 "title=Español" -disposition:s:0 default)
-        # WebVTT pasa a SRT (lo leen todos los reproductores); ASS se queda igual.
-        head -c 20 "$subs" | grep -q 'Script Info' && maps+=(-c:s copy) || maps+=(-c:s srt)
-    fi
-
-    maps+=(-metadata:s:a:0 language=jpn)
-
-    # Duración que debería tener (suma de los trozos del HLS) para detectar cortes.
-    local expected="" got try
-    if [[ "$video" == *m3u8* ]]; then
-        expected="$(curl -s -A "$ua" "${curl_h[@]}" --max-time 30 "$video" | tr -d '\r' \
-            | awk -F'[:,]' '/^#EXTINF/ { t += $2 } END { if (t > 0) printf "%d", t }')"
-    fi
-
-    tmp="${out%.mkv}.part.mkv"
-    for try in 1 2; do
-        if MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' ffmpeg -hide_banner -nostdin -loglevel fatal -stats -y \
-            "${args[@]}" "${maps[@]}" -c:v copy -c:a copy "$(native_path "$tmp" ffmpeg)"; then
-            got="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$(native_path "$tmp" ffprobe)" 2>/dev/null | tr -d '\r')"
-            if [ -z "$expected" ] || awk -v g="${got:-0}" -v e="$expected" 'BEGIN { exit !(g >= e * 0.97) }'; then
-                mv -f "$tmp" "$out"
-                return 0
-            fi
-            echo -e "${YELLOW}La descarga se ha cortado (${got%.*} de $expected s).${NC}"
+# hls_parallel carpeta texto lista_video [lista_audio]
+# Baja los trozos de las listas HLS con varias conexiones a la vez (curl --parallel)
+# y deja en la carpeta p1.m3u8 (y p2.m3u8) apuntando a los archivos locales.
+# Usa $DL_UA y $DL_H (cabeceras). Falla si curl es antiguo o falta algún trozo.
+hls_parallel() {
+    local dir="$1" label="$2" i=0 src list total missing pass base v a srcs=()
+    shift 2
+    curl --help all 2>/dev/null | grep -q -- '--parallel-max' || return 1
+    mkdir -p "$dir" && : > "$dir/todo.cfg" || return 1
+    srcs=("$@")
+    while [ "$i" -lt "${#srcs[@]}" ]; do
+        src="${srcs[$i]}"
+        i=$((i + 1))
+        [ -z "$src" ] && continue
+        list="$(curl -s -L -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$src" | tr -d '\r')"
+        printf '%s\n' "$list" | grep -q '^#EXTM3U' || return 1
+        # Lista maestra (AnimeAV1): se cambia por la variante de 1080p y su audio.
+        if [ "$i" == 1 ] && printf '%s\n' "$list" | grep -q '^#EXT-X-STREAM-INF'; then
+            IFS=$'\t' read -r v a _ <<< "$(printf '%s\n' "$list" | master_variant "$src")"
+            [ -z "$v" ] || [ "$v" == "$src" ] && return 1
+            srcs=("$v" "${a:-${srcs[1]}}")
+            i=0
+            continue
         fi
-        [ "$try" == 1 ] && echo "Reintentando..."
+        # Por rangos de bytes: mejor que lo haga ffmpeg.
+        printf '%s\n' "$list" | grep -q '^#EXT-X-STREAM-INF\|^#EXT-X-BYTERANGE' && return 1
+        printf '%s\n' "$list" | awk -v base="$src" -v name="p$i" -v cfg="$dir/todo.cfg" '
+            function abs(u,  b) {
+                if (u ~ /^https?:\/\//) return u
+                if (u ~ /^\//) { match(base, /^https?:\/\/[^\/]+/); return substr(base, 1, RLENGTH) u }
+                b = base; sub(/[?].*$/, "", b); sub(/[^\/]*$/, "", b); return b u
+            }
+            function get(u, f) { printf "url = \"%s\"\noutput = \"%s\"\n", u, f >> cfg; return f }
+            /^#EXT-X-(KEY|MAP)/ && match($0, /URI="[^"]+"/) {
+                u = substr($0, RSTART + 5, RLENGTH - 6)
+                if (u ~ /^data:/) { print; next }
+                f = get(abs(u), sprintf("%s-x%d.%s", name, ++x, ($0 ~ /MAP/ ? "mp4" : "key")))
+                print substr($0, 1, RSTART - 1) "URI=\"" f "\"" substr($0, RSTART + RLENGTH)
+                next
+            }
+            /^#/ || !NF { print; next }
+            { print get(abs($0), sprintf("%s-%05d.ts", name, ++n)) }
+        ' > "$dir/p$i.m3u8" || return 1
     done
-    rm -f "$tmp"
+    total="$(grep -c '^output' "$dir/todo.cfg")"
+    [ "$total" -gt 0 ] || return 1
+
+    # Dos pasadas: la segunda solo con los trozos que fallaron.
+    for pass in 1 2; do
+        missing="$(grep -c '^output' "$dir/todo.cfg")"
+        base=$((total - missing))
+        ( cd "$dir" && curl -s -L -f --retry 3 --http1.1 --parallel --parallel-max 16 \
+            -A "$DL_UA" "${DL_H[@]}" -w '\n' -K todo.cfg ) \
+            | while read -r _; do
+                base=$((base + 1))
+                status_line "$label... $((base * 100 / total))%"
+            done
+        awk -v dir="$dir" '
+            /^url/ { u = $0; next }
+            /^output/ { f = $0; sub(/^output = "/, "", f); sub(/"$/, "", f)
+                if ((getline line < (dir "/" f)) <= 0) print u "\n" $0; close(dir "/" f) }
+        ' "$dir/todo.cfg" > "$dir/falta.cfg"
+        mv -f "$dir/falta.cfg" "$dir/todo.cfg"
+        [ -s "$dir/todo.cfg" ] || return 0
+    done
     return 1
 }
 
-# Descarga un episodio en 1080p (Miruro). Con subtítulos en español metidos en el
-# .mkv, o sin ellos con -s. Si Miruro no lo tiene, AnimeAV1 (subtítulos dentro del vídeo).
+# run_ffmpeg texto duración_esperada argumentos...: ffmpeg en silencio. Si hay
+# texto, enseña el porcentaje (o los minutos bajados si no se sabe la duración).
+run_ffmpeg() {
+    local label="$1" expected="$2" k v t rc
+    shift 2
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' ffmpeg -hide_banner -nostdin -loglevel fatal -nostats \
+        -progress pipe:1 -y "$@" 2>> "$WORKDIR/ffmpeg.log" \
+        | while IFS='=' read -r k v; do
+            [ -n "$label" ] && [ "$k" == out_time_us ] || continue
+            v="${v%$'\r'}"
+            [[ "$v" =~ ^[0-9]+$ ]] || continue
+            t=$((v / 1000000))
+            if [ -n "$expected" ] && [ "$expected" -gt 0 ]; then
+                t=$((t * 100 / expected)); [ "$t" -gt 99 ] && t=99
+                status_line "$label... $t%"
+            else
+                status_line "$label... $(printf '%02d:%02d' $((t / 60)) $((t % 60)))"
+            fi
+        done
+    rc="${PIPESTATUS[0]}"
+    return "$rc"
+}
+
+# ffmpeg_download salida video audio subtítulos ua referer cabeceras_extra texto
+# (cabeceras extra: "Nombre:valor,..."). Los HLS se bajan a trozos en paralelo y
+# ffmpeg solo los junta; si eso falla, segundo intento con ffmpeg directo.
+ffmpeg_download() {
+    local out="$1" video="$2" audio="$3" subs="$4" ua="$5" referer="$6" extra="$7" label="$8"
+    local ff_h h tmp n try src_v src_a expected got show hls="$WORKDIR/hls" input=() args=() maps=()
+
+    DL_UA="$ua"
+    DL_H=(-H "Referer: $referer")
+    ff_h="Referer: $referer"$'\r\n'
+    if [ -n "$extra" ]; then
+        while IFS= read -r h; do
+            [ -z "$h" ] && continue
+            ff_h+="${h/:/: }"$'\r\n'
+            DL_H+=(-H "${h/:/: }")
+        done <<< "$(printf '%s' "$extra" | tr ',' '\n')"
+    fi
+
+    tmp="${out%.mkv}.part.mkv"
+    PART_FILE="$tmp"
+    for try in 1 2; do
+        rm -rf "$hls"
+        src_v="$video" src_a="$audio" expected="" show="$label"
+        input=(-user_agent "$ua" -headers "$ff_h")
+        if [[ "$video" == *m3u8* ]]; then
+            if [ "$try" == 1 ] && hls_parallel "$hls" "$label" "$video" "$audio"; then
+                status_line "$label... 100%, guardando"
+                src_v="$(native_path "$hls/p1.m3u8" ffmpeg)"
+                src_a=""
+                [ -f "$hls/p2.m3u8" ] && src_a="$(native_path "$hls/p2.m3u8" ffmpeg)"
+                expected="$(extinf_sum < "$hls/p1.m3u8")"
+                input=()
+                show=""
+            else
+                expected="$(curl -s -A "$ua" "${DL_H[@]}" --max-time 30 "$video" | extinf_sum)"
+            fi
+            # Trozos con extensiones falsas (.html, .jpeg...).
+            input+=(-allowed_extensions ALL)
+            ffmpeg -hide_banner -h demuxer=hls 2>/dev/null | grep -q extension_picky && input+=(-extension_picky 0)
+        fi
+
+        args=("${input[@]}" -i "$src_v")
+        maps=(-map 0:v:0)
+        n=1
+        if [ -n "$src_a" ]; then
+            args+=("${input[@]}" -i "$src_a"); maps+=(-map 1:a:0); n=2
+        else
+            maps+=(-map '0:a:0?')
+        fi
+        if [ -n "$subs" ]; then
+            args+=(-i "$(native_path "$subs" ffmpeg)")
+            maps+=(-map "$n:s:0" -metadata:s:s:0 language=spa -metadata:s:s:0 "title=Español" -disposition:s:0 default)
+            # WebVTT pasa a SRT (lo leen todos los reproductores); ASS se queda igual.
+            head -c 20 "$subs" | grep -q 'Script Info' && maps+=(-c:s copy) || maps+=(-c:s srt)
+        fi
+        maps+=(-metadata:s:a:0 language=jpn)
+
+        # Con los trozos ya en local no hay progreso que enseñar: solo se juntan.
+        run_ffmpeg "$show" "$expected" "${args[@]}" "${maps[@]}" -c:v copy -c:a copy "$(native_path "$tmp" ffmpeg)" && {
+            got="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$(native_path "$tmp" ffprobe)" 2>/dev/null | tr -d '\r')"
+            # Comprueba que no se ha cortado (duración frente a la suma de los trozos).
+            if [ -z "$expected" ] || awk -v g="${got:-0}" -v e="$expected" 'BEGIN { exit !(g >= e * 0.97) }'; then
+                mv -f "$tmp" "$out"
+                rm -rf "$hls"
+                PART_FILE=""
+                return 0
+            fi
+        }
+    done
+    rm -f "$tmp"
+    rm -rf "$hls"
+    PART_FILE=""
+    return 1
+}
+
+# Descarga un episodio tal como se ve: de AnimeAV1 (subtítulos en español dentro
+# del vídeo). Con -s, de Miruro en japonés sin subtítulos. Si AnimeAV1 no lo tiene,
+# Miruro con los subtítulos aparte en el .mkv.
+# Enseña una sola línea por episodio que se va actualizando.
 download_episode() {
-    local ep="$1" dir name file video audio height subs resolved server what
+    local ep="$1" dir name file video audio height subs resolved server label
 
     dir="$(download_dir)/$(safe_name "$titulo_elegido")"
     name="$(safe_name "$titulo_elegido") - $( [[ "$ep" =~ ^[0-9]+$ ]] && printf '%02d' "$ep" || printf '%s' "$ep")"
     file="$dir/$name.mkv"
     if [ -f "$file" ]; then
-        echo -e "${YELLOW}Ya estaba descargado:${NC} $file"
+        echo -e "${GREEN}✓${NC} Episodio $ep (ya estaba descargado)"
         return 0
     fi
     mkdir -p "$dir" || return 1
 
-    echo -e "${BLUE}Episodio $ep:${NC} buscando la versión en 1080p..."
+    status_line "Descargando episodio $ep..."
+    if [ "$RAW" == 0 ] && resolved="$(resolve_episode "$slug" "$ep")"; then
+        IFS=$'\t' read -r link referrer server <<< "$resolved"
+        label="Descargando episodio $ep"
+        if [ "$server" == "HLS" ]; then
+            ffmpeg_download "$file" "$link" "" "" "$UA" "$referrer" "$ZILLA_HEADERS" "$label"
+        else
+            ffmpeg_download "$file" "$link" "" "" "$UA" "$referrer" "" "$label"
+        fi && { downloaded_ok "$file" "$ep"; return 0; }
+    fi
+
     if miruro_episode "$ep"; then
         IFS=$'\t' read -r video audio height <<< "$variant"
         subs=""
         if [ "$RAW" == 0 ]; then
             subs="$WORKDIR/subs-$ep"
             if ! miruro_fetch -f -H "Referer: $referrer" ${origin:+-H "Origin: $origin"} -o "$subs" "$sub_url" || [ ! -s "$subs" ]; then
-                echo -e "${RED}No se pudieron bajar los subtítulos.${NC}"
                 subs=""
             fi
         fi
         if [ "$RAW" == 1 ] || [ -n "$subs" ]; then
-            what="sin subtítulos"
-            [ -n "$subs" ] && what="con subtítulos: $sub_label"
-            echo "Descargando ${height:+${height}p, }$what → $file"
-            ffmpeg_download "$file" "$video" "$audio" "$subs" "$CHROME_UA" "$referrer" "${origin:+Origin:$origin}" && {
-                downloaded_ok "$file"; return 0; }
+            label="Descargando episodio $ep$([ "$RAW" == 1 ] && echo " sin subtítulos")"
+            ffmpeg_download "$file" "$video" "$audio" "$subs" "$CHROME_UA" "$referrer" "${origin:+Origin:$origin}" "$label" && {
+                downloaded_ok "$file" "$ep"; return 0; }
         fi
     fi
 
+    status_line ""
     if [ "$RAW" == 1 ]; then
-        echo -e "${RED}No hay versión sin subtítulos del episodio $ep.${NC}"
-        return 1
-    fi
-
-    echo -e "${YELLOW}Miruro no tiene este episodio con subtítulos en español: se baja de AnimeAV1 (subtítulos dentro del vídeo, la calidad que haya).${NC}"
-    resolved="$(resolve_episode "$slug" "$ep")" || {
-        echo -e "${RED}AnimeAV1 tampoco lo tiene en SUB.${NC}"; return 1; }
-    IFS=$'\t' read -r link referrer server <<< "$resolved"
-    echo "Descargando de $server → $file"
-    if [ "$server" == "HLS" ]; then
-        ffmpeg_download "$file" "$link" "" "" "$UA" "$referrer" "$ZILLA_HEADERS"
+        echo -e "${RED}✗${NC} Episodio $ep: no hay versión sin subtítulos"
     else
-        ffmpeg_download "$file" "$link" "" "" "$UA" "$referrer"
-    fi && { downloaded_ok "$file"; return 0; }
-    echo -e "${RED}Ha fallado la descarga del episodio $ep.${NC}"
+        echo -e "${RED}✗${NC} Episodio $ep: no se ha podido descargar"
+    fi
     return 1
 }
 
 downloaded_ok() {
     local h
     h="$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$(native_path "$1" ffprobe)" 2>/dev/null | tr -d '\r')"
-    echo -e "${GREEN}Descargado${h:+ (${h}p)}:${NC} $1"
+    status_line ""
+    echo -e "${GREEN}✓${NC} Episodio $2 descargado${h:+ (${h}p)}"
 }
 
-# Episodios de $ep_list dentro de -r (por ejemplo 3 o 1-12).
+# Rangos de episodios: "5", "1-12", "1-2 4-5" o "1-2,4-5".
+RANGE_RE='^[0-9]+(\.[0-9]+)?(-[0-9]+(\.[0-9]+)?)?([ ,]+[0-9]+(\.[0-9]+)?(-[0-9]+(\.[0-9]+)?)?)*$'
+
+# Episodios de $ep_list que entran en el rango ($1 o el de -r), en orden.
 range_episodes() {
-    printf '%s\n' "$ep_list" | awk -v a="${RANGE%%-*}" -v b="${RANGE#*-}" '$1 + 0 >= a + 0 && $1 + 0 <= b + 0'
+    printf '%s\n' "$ep_list" | awk -v spec="${1:-$RANGE}" '
+        BEGIN {
+            n = split(spec, parts, /[ ,]+/)
+            for (i = 1; i <= n; i++) {
+                if (parts[i] == "") continue
+                a = parts[i]; b = parts[i]
+                if (index(parts[i], "-")) { a = substr(parts[i], 1, index(parts[i], "-") - 1); b = substr(parts[i], index(parts[i], "-") + 1) }
+                if (a + 0 > b + 0) { t = a; a = b; b = t }
+                k++; lo[k] = a + 0; hi[k] = b + 0
+            }
+        }
+        { for (i = 1; i <= k; i++) if ($1 + 0 >= lo[i] && $1 + 0 <= hi[i]) { print; next } }'
 }
 
+# Pide qué episodios bajar, con el que estabas viendo ya escrito. Esc cancela.
+ask_episodes() {
+    local spec
+    spec="$(fzf --print-query --query="$1" --prompt="Episodios a descargar: " \
+        --header="Enter para descargar · Ejemplos: 3 · 1-12 · 1-2 4-5" \
+        --height=5 --border --info=hidden < /dev/null)"
+    spec="$(printf '%s' "$spec" | head -n 1 | sed 's/^[ ,]*//; s/[ ,]*$//')"
+    [ -z "$spec" ] && return 1
+    if ! [[ "$spec" =~ $RANGE_RE ]]; then
+        echo -e "${RED}No entiendo '$spec'.${NC} Ejemplos: 3, 1-12, 1-2 4-5" >&2
+        return 1
+    fi
+    printf '%s\n' "$spec"
+}
+
+# Descarga los episodios del rango ($1, -r o el elegido) uno detrás de otro.
 download_episodes() {
-    local eps ep total=0 ok=0
-    if [ -n "$RANGE" ]; then eps="$(range_episodes)"; else eps="$capi"; fi
+    local spec="${1:-$RANGE}" eps ep total=0 ok=0
+    if [ -n "$spec" ]; then eps="$(range_episodes "$spec")"; else eps="$capi"; fi
     if [ -z "$eps" ]; then
-        echo -e "${RED}No hay episodios en el rango $RANGE.${NC}"
+        echo -e "${RED}No hay episodios en $spec${NC} (este anime tiene: $(printf '%s\n' "$ep_list" | head -n 1)-$(printf '%s\n' "$ep_list" | tail -n 1))."
         return 1
     fi
     for ep in $eps; do
         total=$((total + 1))
         download_episode "$ep" && ok=$((ok + 1))
-        echo
     done
-    echo -e "${GREEN}Listo:${NC} $ok de $total episodios en $(download_dir)/$(safe_name "$titulo_elegido")"
+    echo -e "${GREEN}Listo:${NC} $ok de $total en $(download_dir)/$(safe_name "$titulo_elegido")"
 }
 
 # --- Reproducción ------------------------------------------------------------
@@ -922,42 +1073,27 @@ choose() {
 }
 
 # Menú después de elegir episodio (si no se pidió nada con opciones).
-# "Ver" va primero: con Enter se ve como siempre.
+# "Ver" va primero: con Enter se ve como siempre. Descargar está en el menú de
+# después de ver el episodio.
 choose_action() {
-    local action last until
-    action="$(printf '%s\n' "Ver" "Ver sin subtítulos" "Maratón (sigue solo y salta opening)" \
-        "Descargar" "Descargar sin subtítulos" "Descargar varios episodios" \
-        | fzf --prompt="Episodio $capi > " --reverse --cycle --height=~10 --border)"
+    local action
+    action="$(printf '%s\n' "Ver" "Ver sin subtítulos" \
+        | fzf --prompt="Episodio $capi > " --reverse --cycle --height=~6 --border)"
     case "$action" in
         "Ver") ;;
         "Ver sin subtítulos") RAW=1 ;;
-        "Maratón"*) AUTO=1; SKIP=1 ;;
-        "Descargar") DOWNLOAD=1 ;;
-        "Descargar sin subtítulos") DOWNLOAD=1; RAW=1 ;;
-        "Descargar varios episodios")
-            last="$(printf '%s\n' "$ep_list" | tail -n 1)"
-            read -rp "Descargar desde el episodio $capi hasta el (Enter = $last): " until
-            until="${until:-$last}"
-            if ! [[ "$until" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-                echo -e "${RED}Número no válido:${NC} $until"
-                return 1
-            fi
-            DOWNLOAD=1
-            RANGE="$capi-$until"
-            ;;
         *) return 1 ;;
     esac
-    [ "$DOWNLOAD" == 1 ] && check_dependencies ffmpeg ffprobe
     return 0
 }
 
 # Reproduce episodios hasta que el usuario sale; con "Atras" vuelve a choose.
 watch_episodes() {
-    local ep="$1" resolved server op skip next last=""
+    local ep="$1" resolved server op skip next spec
     link="" referrer="" origin=""
 
-    # Con -r se para al final del rango; con -a o -r se pasa solo al siguiente.
-    [ -n "$RANGE" ] && { last="$(range_episodes | tail -n 1)"; AUTO=1; }
+    # Con -r se pasa solo al siguiente episodio del rango y se para al final.
+    [ -n "$RANGE" ] && AUTO=1
 
     while [ -n "$ep" ]; do
         echo "Buscando enlace del episodio $ep..."
@@ -994,11 +1130,16 @@ watch_episodes() {
 
         # Modo automático: si el episodio llegó al final, sigue con el próximo.
         if [ "$AUTO" == 1 ] && [[ "$END_REASON" == *"End of file"* ]]; then
-            next="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{n;p;}")"
-            if [ -n "$last" ] && [ "$ep" == "$last" ]; then
-                echo -e "${GREEN}Fin del rango $RANGE.${NC}"
-                exit 0
-            elif [ -n "$next" ]; then
+            if [ -n "$RANGE" ]; then
+                next="$(range_episodes | sed -n "/^${ep}$/{n;p;}")"
+                if [ -z "$next" ]; then
+                    echo -e "${GREEN}Fin del rango $RANGE.${NC}"
+                    exit 0
+                fi
+            else
+                next="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{n;p;}")"
+            fi
+            if [ -n "$next" ]; then
                 progress="00:00:00"
                 ep="$next"
                 continue
@@ -1006,12 +1147,15 @@ watch_episodes() {
             echo -e "${GREEN}Era el último episodio disponible.${NC}"
         fi
 
+        # La lista se ve de abajo arriba: Descargar queda justo encima de Atras.
+        # Se baja igual que se está viendo (con o sin subtítulos).
         while :; do
-            op="$(printf '%s\n' Atras Retroceder Siguiente "Descargar este episodio" \
+            op="$(printf '%s\n' Atras Descargar Retroceder Siguiente \
                 | fzf --prompt="Selecciona una opción: " --height=8 --border --info=inline --margin=1,1,0,0)"
-            [ "$op" != "Descargar este episodio" ] && break
+            [ "$op" != Descargar ] && break
+            spec="$(ask_episodes "$ep")" || continue
             check_dependencies ffmpeg ffprobe
-            download_episode "$ep"
+            download_episodes "$spec"
         done
         case "$op" in
             Siguiente)  progress="00:00:00"; ep="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{n;p;}")" ;;
@@ -1038,8 +1182,8 @@ while [[ $# -gt 0 ]]; do
         -D|--borrar-historial) CLEAR_HISTORY=1 ;;
         -r|--rango)
             RANGE="$2"; shift
-            if ! [[ "$RANGE" =~ ^[0-9]+(\.[0-9]+)?(-[0-9]+(\.[0-9]+)?)?$ ]]; then
-                echo -e "${RED}Rango no válido:${NC} '$RANGE'. Ejemplos: -r 5, -r 1-12"
+            if ! [[ "$RANGE" =~ $RANGE_RE ]]; then
+                echo -e "${RED}Rango no válido:${NC} '$RANGE'. Ejemplos: -r 5, -r 1-12, -r \"1-2 4-5\""
                 exit 1
             fi
             ;;
@@ -1068,7 +1212,7 @@ if [ "$SHOW_HISTORY" == 1 ] || [ "$CLEAR_HISTORY" == 1 ]; then
 fi
 
 WORKDIR="$(mktemp -d)"
-trap 'rm -rf "$WORKDIR"' EXIT
+trap 'rm -rf "$WORKDIR"; [ -n "$PART_FILE" ] && rm -f "$PART_FILE"' EXIT
 
 check_dependencies curl fzf grep sed "$PYTHON" jq
 [ "$DOWNLOAD" == 1 ] && check_dependencies ffmpeg ffprobe

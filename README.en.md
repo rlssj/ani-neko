@@ -59,17 +59,18 @@ ani-neko -c            # resumes the last anime you watched, at the same episode
 ani-neko -c frieren    # resumes that anime where you left it
 ani-neko -a -k frieren # binge: skips opening/ending and plays the next episode on its own
 ani-neko -s frieren    # Japanese with no subtitles
-ani-neko -d -r 1-12 frieren  # downloads episodes 1-12 in 1080p with Spanish subtitles (.mkv)
+ani-neko -d -r 1-12 frieren  # downloads episodes 1-12 with Spanish subtitles (.mkv)
+ani-neko -d -r "1-2 4-5" frieren  # downloads 1, 2, 4 and 5
 ani-neko -l            # shows your history (-D clears it)
 ```
 
-After picking an episode, a menu offers watch, watch without subtitles, binge mode, download, download without subtitles and download several episodes (Enter just plays it). After each episode you pick **Siguiente** (next), **Retroceder** (previous), **Atras** (back to search) or **Descargar este episodio** (download it). Volume starts at 100 % and goes up to 200 % with the `0` key. Downloads go to your system's Downloads folder (`ani-neko/<anime>`), or to `-o <dir>` / `ANI_NEKO_DOWNLOAD_DIR`. To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
+After picking an episode you choose **Ver** (watch) or **Ver sin subtítulos** (watch without subtitles); Enter just plays it. After each episode you pick **Siguiente** (next), **Retroceder** (previous), **Descargar** (download) or **Atras** (back to search). Download asks which episodes, with the current one already typed: press Enter, or type `1-12` or `1-2 4-5`. It downloads the same video you were watching. Volume starts at 100 % and goes up to 200 % with the `0` key. Downloads go to your system's Downloads folder (`ani-neko/<anime>`), or to `-o <dir>` / `ANI_NEKO_DOWNLOAD_DIR`. To force mpv on macOS: `ANI_NEKO_PLAYER=mpv ani-neko`.
 
 ## Features
 
 - Numbered menu with seasons, sequels and rewrites of the franchise.
 - Japanese audio with Spanish subtitles, or no subtitles with `-s`.
-- 1080p downloads with Spanish subtitles as a separate track (ffmpeg).
+- Fast downloads (several connections at once, one progress line), same video you watch, usually 1080p.
 - Auto-play the next episode and skip openings/endings ([AniSkip](https://aniskip.com)).
 - History in `~/ani-es/history.json` (anime, episode and minute).
 - Several video servers with automatic fallback.

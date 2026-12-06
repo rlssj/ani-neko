@@ -72,6 +72,7 @@ After picking an episode you choose **Ver** (watch) or **Ver sin subtítulos** (
 - Japanese audio with Spanish subtitles, or no subtitles with `-s`.
 - Fast downloads (several connections at once, one progress line), same video you watch, usually 1080p.
 - Auto-play the next episode and skip openings/endings ([AniSkip](https://aniskip.com)).
+- Opening and ending marked as chapters in the player's progress bar; with mpv, **Shift+T** toggles skipping while you watch.
 - History in `~/ani-es/history.json` (anime, episode and minute).
 - Several video servers with automatic fallback.
 - A single Bash script: `curl`, `fzf`, `jq`, `python3`, `grep`, `sed`, `awk` and `ffmpeg`, plus mpv or IINA.

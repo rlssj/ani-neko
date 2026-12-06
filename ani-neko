@@ -26,6 +26,8 @@ UPDATE_URL="https://raw.githubusercontent.com/rlssj/ani-neko/refs/heads/main/ani
 # Historial: {"Anime": {"last_cap": 3, "progress": "00:12:34", "updated": 1700000000}}
 HISTORY_DIR="$HOME/ani-es"
 HISTORY_FILE="$HISTORY_DIR/history.json"
+# Capítulos del episodio (Opening / Ending de AniSkip) para la barra del reproductor.
+CHAPTERS_FILE="$HISTORY_DIR/capitulos.txt"
 # Ajustes que se guardan (menú Ajustes): "carpeta=/ruta" y "reproductor=iina|mpv".
 SETTINGS_FILE="$HISTORY_DIR/ajustes"
 SET_DIR=""      # carpeta de descargas elegida en Ajustes
@@ -73,6 +75,7 @@ show_help() {
     echo "    En Ajustes: carpeta de descargas, historial y reproductor (IINA o mpv en Mac)."
     echo "    Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren | ani-neko -a -k frieren"
     echo "    Volumen: empieza en 100 % y sube hasta 200 % con la tecla 0 (9 lo baja)."
+    echo "    Opening y ending: salen marcados en la barra; en mpv, Shift+T activa o quita el salto."
     echo ""
     echo "    Fuentes: AnimeAV1 (ver, subtitulos dentro del video) y Miruro (descargas y -s)"
     echo ""
@@ -497,29 +500,49 @@ miruro_episode() {
 
 # --- Saltar opening y ending (AniSkip) -----------------------------------------
 
-# Escribe un script de mpv que salta opening y ending una sola vez (si vuelves
-# atrás no salta otra vez) e imprime su ruta. Falla si AniSkip no lo tiene.
+# Con los tiempos de AniSkip escribe dos archivos fuera de la carpeta temporal
+# (IINA los lee después de que ani-neko siga):
+#  - $CHAPTERS_FILE: capítulos Episodio / Opening / Ending (marcas en la barra).
+#  - saltar.lua: salta opening y ending una sola vez (si vuelves atrás no salta
+#    otra vez). Empieza encendido con -k; Shift+T lo enciende o apaga en mpv.
+# Imprime la ruta del script. Falla si AniSkip no tiene el episodio.
 skip_script() {
-    local ep="$1" ranges file
+    local ep="$1" json ranges file
     [[ "$ep" =~ ^[0-9]+$ ]] || return 1
     if [ -z "$MAL_ID" ]; then
         MAL_ID="$(anime_info "$slug" | cut -f1)"
         [ -z "$MAL_ID" ] && return 1
     fi
-    ranges="$(curl -s --max-time 15 "$ANISKIP/$MAL_ID/$ep?types%5B%5D=op&types%5B%5D=ed&episodeLength=0" \
-        | jq -r 'select(.found) | .results[]
-            | "  {\(.interval.startTime), \(.interval.endTime), \"\(if .skipType == "op" then "Opening" else "Ending" end)\"},"' \
-            2>/dev/null | tr -d '\r')"
+    json="$(curl -s --max-time 15 "$ANISKIP/$MAL_ID/$ep?types%5B%5D=op&types%5B%5D=ed&episodeLength=0" | tr -d '\r')"
+    ranges="$(printf '%s' "$json" | jq -r 'select(.found) | .results | sort_by(.interval.startTime)[]
+        | "  {\(.interval.startTime), \(.interval.endTime), \"\(if .skipType == "op" then "Opening" else "Ending" end)\"},"' \
+        2>/dev/null | tr -d '\r')"
     [ -z "$ranges" ] && return 1
-    # Fuera de la carpeta temporal: IINA lo lee después de que ani-neko siga.
+
+    # Capítulos en formato FFMETADATA: los huecos entre opening y ending son "Episodio".
+    printf '%s' "$json" | jq -r '
+        def ms: . * 1000 | floor;
+        def ch(a; b; t): "[CHAPTER]\nTIMEBASE=1/1000\nSTART=\(a | ms)\nEND=\(b | ms)\ntitle=\(t)";
+        (.results | sort_by(.interval.startTime)) as $r
+        | ([$r[].episodeLength] | max // 0) as $len
+        | ";FFMETADATA1",
+          (reduce $r[] as $x ({prev: 0, out: []};
+              .out += (if $x.interval.startTime - .prev > 1 then [ch(.prev; $x.interval.startTime; "Episodio")] else [] end)
+                    + [ch($x.interval.startTime; $x.interval.endTime; (if $x.skipType == "op" then "Opening" else "Ending" end))]
+              | .prev = $x.interval.endTime)
+           | .out[],
+             (if $len == 0 or $len - .prev > 2 then ch(.prev; ([$len, .prev + 1] | max); "Episodio") else empty end))
+    ' 2>/dev/null | tr -d '\r' > "$CHAPTERS_FILE"
+
     file="$HISTORY_DIR/saltar.lua"
     cat > "$file" <<EOF
 local saltos = {
 $ranges
 }
 local hechos = {}
+local activo = $([ "$SKIP" == 1 ] && echo true || echo false)
 mp.observe_property("time-pos", "number", function(_, t)
-    if not t then return end
+    if not activo or not t then return end
     for i, s in ipairs(saltos) do
         if not hechos[i] and t >= s[1] and t < s[2] - 1 then
             hechos[i] = true
@@ -527,6 +550,12 @@ mp.observe_property("time-pos", "number", function(_, t)
             mp.osd_message(s[3] .. " saltado")
         end
     end
+end)
+-- Shift+T: enciende o apaga el salto. Al encenderlo vuelve a saltar lo que toque.
+mp.add_key_binding("T", "ani-neko-saltar", function()
+    activo = not activo
+    if activo then hechos = {} end
+    mp.osd_message("Saltar opening y ending: " .. (activo and "sí" or "no"))
 end)
 EOF
     printf '%s\n' "$file"
@@ -887,6 +916,11 @@ play() {
     opts+=(--volume-max=200 --volume=100)
     # Los enlaces ya son directos: sin yt-dlp, que solo retrasa si algo falla.
     opts+=(--ytdl=no)
+    # Marcas de Opening y Ending en la barra (en Windows, ruta de Windows).
+    [ -n "$skip" ] && [ -s "$CHAPTERS_FILE" ] && case "$ENV" in
+        wsl|windows) opts+=(--chapters-file="$(native_path "$CHAPTERS_FILE" "$(command -v mpv.exe >/dev/null 2>&1 && echo mpv.exe || echo mpv)")") ;;
+        *)           opts+=(--chapters-file="$CHAPTERS_FILE") ;;
+    esac
 
     pos=0
     END_REASON=""
@@ -919,7 +953,8 @@ play() {
                 # cambian los ajustes guardados de IINA. El script (-k) va en "scripts":
                 # libmpv no acepta ahí los nombres con sufijo (-append, -remove...).
                 iina_prefs=(-maxVolume 200 -enableInitialVolume YES -initialVolume 100)
-                [ -n "$skip" ] && iina_prefs+=(-enableAdvancedSettings YES -userOptions "((\"scripts\", \"$skip\"))")
+                # En IINA las teclas no llegan al script (Shift+T no va): solo se carga con -k.
+                [ -n "$skip" ] && [ "$SKIP" == 1 ] && iina_prefs+=(-enableAdvancedSettings YES -userOptions "((\"scripts\", \"$skip\"))")
                 nohup "$player" "${iina_prefs[@]}" \
                     --no-stdin --mpv-referrer="$referrer" "${iina_opts[@]}" \
                     --mpv-force-media-title="$title" "$link" >/dev/null 2>&1 &
@@ -1243,10 +1278,9 @@ watch_episodes() {
             IFS=$'\t' read -r link referrer server <<< "$resolved"
         fi
 
-        skip=""
-        if [ "$SKIP" == 1 ]; then
-            skip="$(skip_script "$ep")" || echo -e "${YELLOW}AniSkip no tiene los tiempos del opening de este episodio.${NC}"
-        fi
+        # Siempre que AniSkip tenga el episodio: marcas en la barra y Shift+T en mpv.
+        skip="$(skip_script "$ep")" || {
+            [ "$SKIP" == 1 ] && echo -e "${YELLOW}AniSkip no tiene los tiempos del opening de este episodio.${NC}"; }
 
         clear
         if [ "$RAW" == 1 ]; then

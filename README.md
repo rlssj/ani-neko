@@ -210,7 +210,7 @@ ani-neko -D                  # borra el historial (pregunta antes)
 | `-s`, `--sin-subs` | Japonés sin subtítulos, para ver o, con `-d`, para descargar. |
 | `-r`, `--rango` | Varios episodios: `-r 5`, `-r 1-12` o `-r "1-2 4-5"`. Sin `-d` los ves seguidos. |
 | `-a`, `--auto` | Al acabar un episodio empieza el siguiente sin pasar por el menú. Si cierras mpv antes del final, vuelve al menú. |
-| `-k`, `--saltar` | Salta opening y ending con [AniSkip](https://aniskip.com), si ese episodio está en su base de datos. |
+| `-k`, `--saltar` | Salta opening y ending con [AniSkip](https://aniskip.com), si ese episodio está en su base de datos. Una sola vez: si vuelves atrás, puedes verlo. |
 | `-o`, `--carpeta` | Carpeta de descargas. Por defecto `Descargas/ani-neko/<anime>` de tu sistema (también con `ANI_NEKO_DOWNLOAD_DIR`). |
 | `-l`, `--historial` / `-D`, `--borrar-historial` | Ver o borrar el historial. |
 
@@ -221,6 +221,7 @@ El volumen empieza al 100 % y sube hasta el 200 % con la tecla `0` (la `9` lo ba
 - **Menú numerado** con temporadas, secuelas y *rewrites* de la franquicia (`1 Death Note`, `2 Death Note: Rewrite`…), como ani-cli.
 - **Japonés con subtítulos en español**. Si un episodio solo existe doblado, no lo reproduce. Con `-s`, japonés sin subtítulos.
 - **Descargas rápidas**: baja los trozos del vídeo con varias conexiones a la vez y te enseña una sola línea con el porcentaje. El archivo es el mismo vídeo que ves (sin reescalados). Comprueba que el episodio no se haya cortado y, si se corta, lo reintenta.
+- **Opening y ending marcados** en la barra del reproductor (capítulos Episodio / Opening / Ending de AniSkip). Con `-k` se saltan solos; en mpv, **Shift+T** activa o quita el salto mientras ves el episodio.
 - **Maratón** (`-a -k`): pasa solo al siguiente episodio y salta opening y ending.
 - **Sigue donde lo dejaste**: guarda anime, episodio y minuto en `~/ani-es/history.json`.
 - **Varios servidores** (HLS, Voe, MP4Upload…) y, si uno falla, prueba el siguiente.

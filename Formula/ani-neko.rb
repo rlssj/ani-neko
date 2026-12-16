@@ -1,7 +1,7 @@
 class AniNeko < Formula
-  desc "Ver anime en español desde la terminal (AnimeAV1)"
+  desc "Ver y descargar anime con subtítulos en español"
   homepage "https://github.com/rlssj/ani-neko"
-  url "https://github.com/rlssj/ani-neko.git", tag: "v4.1.0"
+  url "https://github.com/rlssj/ani-neko.git", tag: "v5.0.0"
   license "MIT"
   head "https://github.com/rlssj/ani-neko.git", branch: "main"
 
@@ -24,7 +24,7 @@ class AniNeko < Formula
     <<~EOS
       En macOS ani-neko reproduce con IINA:
         brew install --cask iina
-      (si no está IINA usa mpv; puedes forzarlo con ANI_NEKO_PLAYER=mpv)
+      También admite mpv (ANI_NEKO_PLAYER=mpv) y VLC (ani-neko -v).
     EOS
   end
 

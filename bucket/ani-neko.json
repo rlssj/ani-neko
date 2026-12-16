@@ -1,6 +1,6 @@
 {
-    "version": "4.1.0",
-    "description": "Ver anime en japonés con subtítulos en español desde la terminal (AnimeAV1).",
+    "version": "5.0.0",
+    "description": "Ver y descargar anime en japonés con subtítulos en español desde la terminal.",
     "homepage": "https://github.com/rlssj/ani-neko",
     "license": "MIT",
     "depends": [
@@ -11,8 +11,8 @@
         "ffmpeg",
         "extras/mpv"
     ],
-    "url": "https://raw.githubusercontent.com/rlssj/ani-neko/v4.1.0/ani-neko",
-    "hash": "745a0fc2cd0a5ca76472c862e3e548ccc23b8f81b7b8eef120b676dceb25ce00",
+    "url": "https://raw.githubusercontent.com/rlssj/ani-neko/v5.0.0/ani-neko",
+    "hash": "025963de6dc2b7c8c55b2f81895b376f82de5d0b6762ecf3005ce024ae7a4ede",
     "bin": "ani-neko",
     "post_install": [
         "# El atajo .cmd de Scoop llama a 'bash', que puede ser el de WSL. Se apunta al bash de Git for Windows.",

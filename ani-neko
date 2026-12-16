@@ -1,97 +1,147 @@
 #!/bin/bash
-# ani-neko: busca anime en AnimeAV1, eliges con fzf y lo ves en mpv o IINA
-# (audio japonés con subtítulos en español).
+# ani-neko • catálogo y vídeo SUB de AnimeAV1, descargas y vídeo limpio de Miruro.
+VERSION="5.0.0"
 
-VERSION="4.1.0"
+show_help() {
+    cat <<'HELP'
+Uso: ani-neko [opciones] [búsqueda] [opciones]
 
-# --- Configuración -----------------------------------------------------------
+  -c, --continue          Elegir del historial y reanudar en el minuto guardado
+  -d, --download          Descargar un MKV de Miruro con subtítulos en español
+  -D, --delete            Borrar todo el historial sin confirmación
+  -l, --logview           Ver el historial, del más reciente al más antiguo
+  -s, --sin-subs          Ver o descargar en japonés sin subtítulos (Miruro)
+  -S, --select-nth N      Elegir el resultado N sin menú (desde 1)
+  -q, --quality CALIDAD   best, worst o una altura como 720p, si está disponible
+  -v, --vlc               Reproducir con VLC
+  -V, --version           Mostrar la versión
+  -h, --help              Mostrar esta ayuda
+  -e, --episode RANGO     Elegir un episodio o un intervalo: 5, 1-12, "5 6"
+  -r, --range RANGO       Equivale a -e (-1 es el último episodio)
+      --skip              Saltar la introducción con ani-skip o usar las marcas de AniSkip
+      --no-detach         Esperar a que se cierre el reproductor antes del menú
+      --exit-after-play   Esperar, omitir el menú y devolver el código del reproductor
+  -N, --nextep-countdown  Consultar cuánto falta para la próxima emisión
+  -U, --update            Actualizar el script desde main
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[0;33m'
-BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
-CYAN='\033[0;36m'
-NC='\033[0m'
+Ejemplos:
+  ani-neko frieren
+  ani-neko -d -e 1-12 frieren
+  ani-neko -c
+  ani-neko -S 2 -e 4 frieren
+  ani-neko frieren -r "5 6" --skip
+  ani-neko -s -q 720p frieren
+
+AnimeAV1 ofrece vídeo japonés con subtítulos en español integrados.
+Variables: ANI_NEKO_PLAYER, ANI_NEKO_PLAYER_FLAGS, ANI_NEKO_DOWNLOAD_DIR,
+ANI_NEKO_QUALITY, ANI_NEKO_NO_DETACH, ANI_NEKO_EXIT_AFTER_PLAY,
+ANI_NEKO_SKIP_INTRO, ANI_NEKO_MENU_FLAGS, ANI_NEKO_HIST_DIR y ANI_NEKO_TMP_DIR.
+HELP
+}
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+need() {
+    local cmd
+    for cmd in "$@"; do
+        command -v "$cmd" >/dev/null 2>&1 || die "Falta una dependencia: $cmd"
+    done
+}
+
+parse_options() {
+    local episode='[0-9]+([.][0-9]+)?' arg pattern
+    pattern="^(-1|$episode([- ]($episode|-1))?)$"
+    while (( $# )); do
+        arg="$1"; shift
+        case "$arg" in
+            -h|--help) show_help; exit 0 ;;
+            -V|--version) echo "$VERSION"; exit 0 ;;
+            -d|--download) DOWNLOAD=1 ;;
+            -s|--sin-subs) RAW=1 ;;
+            -c|--continue) MODE=history ;;
+            -l|--logview) MODE=list ;;
+            -D|--delete) MODE=delete ;;
+            -N|--nextep-countdown) MODE=countdown ;;
+            -U|--update) MODE=update ;;
+            -v|--vlc) PLAYER=vlc ;;
+            --skip) SKIP=1 ;;
+            --no-detach) WAIT=1 ;;
+            --exit-after-play) EXIT_AFTER=1 ;;
+            --dub) die "No hay doblaje. ani-neko solo ofrece audio japonés." ;;
+            -e|--episode|-r|--range|-S|--select-nth|-q|--quality)
+                [[ -n "$1" ]] || die "Falta el argumento de $arg."
+                case "$arg" in
+                    -S|--select-nth)
+                        [[ "$1" =~ ^[1-9][0-9]*$ ]] || die "Resultado no válido: $1"
+                        INDEX="$1" ;;
+                    -q|--quality) QUALITY="$1" ;;
+                    *)
+                        [[ "$1" =~ $pattern ]] || die "Rango no válido: $1. Usa 5, 1-12 o \"5 6\"."
+                        RANGE="$1" ;;
+                esac
+                shift ;;
+            --) QUERY="${QUERY:+$QUERY }$*"; break ;;
+            -*) die "Opción desconocida: $arg. Consulta ani-neko --help." ;;
+            *) QUERY="${QUERY:+$QUERY }$arg" ;;
+        esac
+    done
+    [[ -z "$QUALITY" || "$QUALITY" =~ ^(best|worst|[1-9][0-9]{1,3}p?)$ ]] || die "Calidad no válida: $QUALITY"
+    if [[ "$EXIT_AFTER" == 1 ]]; then WAIT=1; fi
+}
+
+update_script() {
+    local file new version
+    file="$("$PYTHON" -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0" | tr -d '\r')"
+    [[ "$ENV" == windows ]] && file="$(cygpath -u "$file")"
+    case "$file" in
+        */Cellar/*) echo "Usa brew upgrade ani-neko"; return ;;
+        */apps/ani-neko/*) echo "Usa scoop update ani-neko"; return ;;
+    esac
+    [[ -f "$file" && -w "$file" ]] || die "No se puede actualizar $file."
+    new="$(mktemp "$file.XXXXXX")" || die "No se puede escribir junto al script."
+    trap 'rm -f "$new"' EXIT
+    curl -fsSL --max-time 30 "$UPDATE_URL" -o "$new" || die "No se pudo consultar la actualización."
+    version="$(sed -nE 's/^VERSION="([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$new")"
+    [[ -n "$version" && "$(head -n 1 "$new")" == '#!/bin/bash' ]] && bash -n "$new" ||
+        die "La respuesta no es un script válido."
+    if cmp -s "$file" "$new"; then
+        echo "Ya tienes la última versión ($VERSION)."
+    else
+        chmod 755 "$new" && mv -f "$new" "$file" || die "No se pudo instalar la actualización."
+        echo "ani-neko actualizado de $VERSION a $version."
+    fi
+    exit 0
+}
+
+# AniList da el tiempo hasta la próxima emisión japonesa en segundos.
+countdown() {
+    local data response
+    data="$(jq -nc --arg q "$QUERY" '{variables:{q:$q},query:
+        "query ($q:String){Page(perPage:10){media(search:$q,type:ANIME){title{romaji english} status nextAiringEpisode{episode timeUntilAiring}}}}"}')"
+    response="$(curl -fsSL --max-time 20 -H 'Content-Type: application/json' -d "$data" https://graphql.anilist.co)" ||
+        die "No se pudo consultar AniList."
+    jq -er '
+        def espera: "\(. / 86400 | floor) d \(. % 86400 / 3600 | floor) h \(. % 3600 / 60 | floor) min";
+        .data.Page.media[] | (.title.romaji // .title.english) + " · " +
+        (if .nextAiringEpisode then (.nextAiringEpisode | "Episodio \(.episode) en \(.timeUntilAiring | espera)")
+         elif .status == "FINISHED" then "Finalizado" else "Sin fecha de emisión" end)
+    ' <<< "$response" || die "Sin resultados de emisión para $QUERY."
+}
 
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/121.0"
 CHROME_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 ANIMEAV1="https://animeav1.com"
-# Miruro: vídeo limpio en 1080p y subtítulos aparte (para -s y -d).
+# Miruro: vídeo limpio y subtítulos aparte (para -s y -d).
 MIRURO="https://miruro.cx"
 ANISKIP="https://api.aniskip.com/v2/skip-times"
 ZILLA_HEADERS="Origin:https://player.zilla-networks.com,Sec-Fetch-Dest:empty,Sec-Fetch-Mode:cors,Sec-Fetch-Site:same-origin"
 UPDATE_URL="https://raw.githubusercontent.com/rlssj/ani-neko/refs/heads/main/ani-neko"
 
-# Historial: {"Anime": {"last_cap": 3, "progress": "00:12:34", "updated": 1700000000}}
-HISTORY_DIR="$HOME/ani-es"
-HISTORY_FILE="$HISTORY_DIR/history.json"
-# Capítulos del episodio (Opening / Ending de AniSkip) para la barra del reproductor.
-CHAPTERS_FILE="$HISTORY_DIR/capitulos.txt"
-# Ajustes que se guardan (menú Ajustes): "carpeta=/ruta" y "reproductor=iina|mpv".
-SETTINGS_FILE="$HISTORY_DIR/ajustes"
-SET_DIR=""      # carpeta de descargas elegida en Ajustes
-SET_PLAYER=""   # reproductor elegido en Ajustes (macOS)
-
-# Windows (Git Bash): Scoop instala Python como "python" y "python3"; si solo
-# hay "python" (o el python3 falso de la Microsoft Store), se usa ese.
-PYTHON=python3
-case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) "$PYTHON" -c '' >/dev/null 2>&1 || PYTHON=python ;;
-esac
-
-CONTINUE=0      # -c
-DOWNLOAD=0      # -d
-RAW=0           # -s: japonés sin subtítulos
-SKIP=0          # -k: saltar opening y ending
-AUTO=0          # -a: siguiente episodio sin menú
-RANGE=""        # -r 1-12 o "1-2 4-5"
-PART_FILE=""    # descarga a medias (se borra si se corta)
-OUT_DIR=""      # -o carpeta de descargas
-progress="00:00:00"
-END_REASON=""
-
-# --- Utilidades --------------------------------------------------------------
-
-show_help() {
-    echo ""
-    echo "    Uso: ani-neko [opciones] [busqueda]"
-    echo ""
-    echo "    Opciones:"
-    echo "      -c, --continue          Sigue el ultimo anime visto (o el que busques) en el episodio y minuto guardados"
-    echo "      -d, --descargar         Descarga en 1080p con subtitulos en español (se pueden quitar en el reproductor)"
-    echo "      -s, --sin-subs          Japones sin subtitulos (para ver o, con -d, para descargar)"
-    echo "      -r, --rango 1-12        Varios episodios (5, 1-12, \"1-2 4-5\"); con -d los descarga"
-    echo "      -a, --auto              Al acabar un episodio empieza el siguiente sin menu"
-    echo "      -k, --saltar            Salta opening y ending (AniSkip)"
-    echo "      -o, --carpeta DIR       Carpeta de descargas (por defecto Descargas/ani-neko)"
-    echo "      -l, --historial         Muestra lo que estas viendo"
-    echo "      -D, --borrar-historial  Borra el historial"
-    echo "      -h, --help              Mostrar ayuda"
-    echo "      -v, --version           Mostrar versión"
-    echo ""
-    echo "    Al elegir un episodio puedes verlo con o sin subtitulos. Despues, en el menu,"
-    echo "    Descargar baja ese episodio u otros (3, 1-12, 1-2 4-5)."
-    echo "    En Ajustes: carpeta de descargas, historial y reproductor (IINA o mpv en Mac)."
-    echo "    Ejemplos: ani-neko frieren | ani-neko -d -r 1-12 frieren | ani-neko -a -k frieren"
-    echo "    Volumen: empieza en 100 % y sube hasta 200 % con la tecla 0 (9 lo baja)."
-    echo "    Opening y ending: salen marcados en la barra; en mpv, Shift+T activa o quita el salto."
-    echo ""
-    echo "    Fuentes: AnimeAV1 (ver, subtitulos dentro del video) y Miruro (descargas y -s)"
-    echo ""
-}
-
-show_version() {
-    echo -e "ani-neko ${PURPLE}v${VERSION}${NC}"
-}
-
 detect_env() {
-    if [ "$(uname -s)" == "Darwin" ]; then
-        echo "macos"
-    # Windows sin Linux: Git Bash de Git for Windows (como ani-cli)
-    elif [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
-        echo "windows"
-    elif grep -qi microsoft /proc/version 2>/dev/null || [ -n "$WSL_DISTRO_NAME" ]; then
+    case "$(uname -s)" in
+        Darwin) echo macos; return ;;
+        MINGW*|MSYS*|CYGWIN*) echo windows; return ;;
+    esac
+    if grep -qi microsoft /proc/version 2>/dev/null || [ -n "$WSL_DISTRO_NAME" ]; then
         echo "wsl"
     elif [[ "$PREFIX" == *com.termux* ]]; then
         echo "termux"
@@ -100,64 +150,8 @@ detect_env() {
     fi
 }
 
-check_dependencies() {
-    local missing=() cmd pkg
-
-    for cmd in "$@"; do
-        command -v "$cmd" &> /dev/null || missing+=("$cmd")
-    done
-    [ ${#missing[@]} -eq 0 ] && return 0
-
-    echo -e "${RED}Dependencias faltantes:${NC}"
-    for pkg in "${missing[@]}"; do
-        echo -e "${CYAN}  - $pkg ${NC}"
-    done
-    # ffprobe viene dentro del paquete ffmpeg.
-    if [ "$ENV" == "macos" ]; then
-        pkg="$(printf '%s\n' "${missing[@]}" | sed 's/^ffprobe$/ffmpeg/' | awk '!seen[$0]++' | tr '\n' ' ')"
-        echo -e "${GREEN}Instalalas con: brew install ${pkg}${NC}"
-    elif [ "$ENV" == "windows" ]; then
-        pkg="$(printf '%s\n' "${missing[@]}" | sed 's/^python3$/python/; s/^mpv$/extras\/mpv/; s/^ffprobe$/ffmpeg/' | awk '!seen[$0]++' | tr '\n' ' ')"
-        echo -e "${GREEN}Instalalas con: scoop bucket add extras; scoop install ${pkg}${NC}"
-    else
-        echo -e "${GREEN}Ejecuta el instalador antes de usar este script.${NC}"
-    fi
-    exit 1
-}
-
-# Compara el script con el de GitHub y ofrece reemplazarlo entero.
-# Con Homebrew o Scoop se actualiza con "brew upgrade" o "scoop update".
-check_update() {
-    local script_dir file update answer new
-    script_dir="$(dirname "$(readlink -f "$0")")"
-    file="$script_dir/ani-neko"
-    [[ "$script_dir" == */Cellar/* || "$script_dir" == */apps/ani-neko/* ]] && return 0
-
-    echo -e "${BLUE}Verificando actualizaciones disponibles...${NC}"
-    update="$(curl -s "$UPDATE_URL")"
-    [ -z "$update" ] && return 0
-    if [ "$update" == "$(cat "$file")" ]; then
-        echo "Script actualizado"
-        return 0
-    fi
-
-    echo -n -e "${CYAN}Hay una actualizacion disponible se recomienda actualizar para garantizar que el script funcione correctamente (y/n) ${NC}"
-    read -r answer
-    [ "$answer" == "y" ] || return 0
-    new="$(mktemp)"
-    printf '%s\n' "$update" > "$new"
-    # sudo solo si el usuario no puede escribir el archivo.
-    if { [ -w "$file" ] && install -m 755 "$new" "$file"; } || sudo install -m 755 "$new" "$file"; then
-        echo -e "${CYAN}El script ha sido actualizado${NC}"
-    else
-        echo -e "${RED}Ha ocurrido un error mientras se actualizaba el script${NC}"
-    fi
-    rm -f "$new"
-    exit 0
-}
-
 fetch() {
-    curl -s -A "$UA" -L --max-time 30 --connect-timeout 10 "$1"
+    curl -fsS -A "$UA" -L --max-time 30 --connect-timeout 10 "$1"
 }
 
 # Ruta que entiende un programa de Windows (mpv.exe, ffmpeg.exe) lanzado desde
@@ -172,29 +166,31 @@ native_path() {
 
 # --- Búsqueda ----------------------------------------------------------------
 
-# Busca en el catálogo. Devuelve líneas "slug<TAB>titulo".
+# Busca en el catálogo. Devuelve líneas "slug<TAB>titulo". El slug solo admite
+# letras, números, "-" y "_": luego va dentro de una expresión de sed.
 search_anime() {
-    fetch "$ANIMEAV1/catalogo?search=$(printf '%s' "$1" | sed 's/ /+/g')" \
+    fetch "$ANIMEAV1/catalogo?search=$(jq -rn --arg q "$1" '$q | @uri' | tr -d '\r')" \
         | tr '\n' ' ' \
         | awk '{ gsub(/<article class="group\/item/, "\n&"); print }' \
-        | sed -nE 's|.*<h3[^>]*>([^<]+)</h3>.*href="/media/([^"/?]+)".*|\2\t\1|p'
+        | sed -nE 's|.*<h3[^>]*>([^<]+)</h3>.*href="/media/([[:alnum:]_-]+)".*|\2	\1|p'
 }
 
-# --- Episodios ---------------------------------------------------------------
-
-# Números de episodio de un anime (slug), uno por línea.
-list_episodes() {
-    fetch "$ANIMEAV1/media/$1" \
-        | tr '\n' ' ' \
-        | grep -oE 'number:[0-9]+(\.[0-9]+)?' | cut -d: -f2 \
-        | awk '!seen[$0]++' | sort -n
+# Una sola consulta de la temporada para episodios, AniSkip y la búsqueda por MAL.
+load_season() {
+    local page
+    page="$(fetch "$ANIMEAV1/media/$slug" | tr '\n' ' ')"
+    ep_list="$(grep -oE 'number:[0-9]+(\.[0-9]+)?' <<< "$page" | cut -d: -f2 | LC_ALL=C sort -nu)"
+    [[ -n "$ep_list" ]] || die "No hay episodios disponibles para $titulo_elegido."
+    MAL_ID="$(sed -nE "s|.*slug:\"$slug\",malId:([0-9]+).*|\1|p" <<< "$page")"
+    english="$(sed -nE 's|.*"en-us":"([^"]+)".*|\1|p' <<< "$page")"
+    MIRURO_ID=""
 }
 
 # --- Servidores --------------------------------------------------------------
 
 # Entradas "server:...,url:..." de un idioma (SUB) del bloque embeds o downloads.
 extract_entries() {
-    [ -z "$1" ] && return 1
+    [[ "$1" == *"$2:["* ]] || return 1
     printf '%s' "$1" | sed "s|.*$2:\\[||" \
         | sed 's|],*[A-Z][A-Z0-9]*:\[.*||; s|]$||' | awk '{ gsub(/},{/, "}\n{"); print }'
 }
@@ -222,7 +218,6 @@ mp4upload_link() {
 
 # Voe publica un JSON ofuscado (ROT13 + base64 + desplazamiento + inversión).
 voe_link() {
-    command -v "$PYTHON" >/dev/null 2>&1 || return 1
     local embed="$1" page redirect
     page="$(fetch "$embed")"
     redirect="$(printf '%s' "$page" | sed -nE "s|.*window.location.href = '(https://[^']+/e/[[:alnum:]]+)'.*|\1|p" | head -n 1)"
@@ -265,8 +260,8 @@ ytdlp_link() {
 # IINA trae su propio FFmpeg reciente; solo se comprueba con mpv.
 zilla_supported() {
     local v
-    [ "$ENV" == "macos" ] && [ "$(basename "$(macos_player)")" != "mpv" ] && return 0
-    v="$(mpv --version 2>/dev/null)" || return 0
+    [[ "$KIND" == mpv ]] || return 0
+    v="$("$PLAYER" --version 2>/dev/null)" || return 0
     ! printf '%s\n' "$v" | grep -qE '^FFmpeg version: [0-6]\.'
 }
 
@@ -274,6 +269,11 @@ zilla_supported() {
 # Devuelve "enlace<TAB>referrer<TAB>servidor" o falla.
 resolve_episode() {
     local slug="$1" ep="$2" data embeds downloads entries server url direct
+    local servers=(HLS Voe PDrain Pixeldrain YourUpload MP4Upload)
+    # VLC y las aplicaciones de Android no permiten enviar todas las cabeceras de Zilla.
+    if [[ "$KIND" == vlc || "$KIND" == android ]]; then
+        servers=(PDrain Pixeldrain Voe YourUpload MP4Upload HLS)
+    fi
 
     data="$(fetch "$ANIMEAV1/media/$slug/$ep" | tr '\n' ' ')"
     embeds="$(printf '%s' "$data" | sed -nE 's|.*embeds:\{(.*)\},downloads:\{.*|\1|p')"
@@ -281,7 +281,7 @@ resolve_episode() {
     printf '%s' "${embeds}${downloads}" | grep -q 'SUB:\[' || return 1
 
     entries="$(extract_entries "$embeds" SUB)"
-    for server in HLS Voe PDrain Pixeldrain YourUpload MP4Upload; do
+    for server in "${servers[@]}"; do
         url="$(entry_url "$entries" "$server")"
         [ -z "$url" ] && continue
         direct=""
@@ -306,7 +306,7 @@ resolve_episode() {
 
 # Lee páginas de Miruro (objetos de JavaScript dentro de un <script>).
 #   search MAL  -> id de Miruro del resultado con ese malId
-#   episode     -> líneas "m3u8<TAB>referer<TAB>origin<TAB>subtítulo_es<TAB>etiqueta"
+#   episode     -> líneas "m3u8<TAB>referer<TAB>origin<TAB>subtítulo_es"
 #                  (pista "ssub": vídeo limpio con subtítulos aparte)
 MIRURO_PY='
 import json, re, sys
@@ -396,7 +396,7 @@ def spanish(subs):
 mode = sys.argv[1]
 if mode == "search":
     for item in find("items"):
-        if sys.argv[2] in (item.get("external_ids") or {}).get("mal", []):
+        if sys.argv[2] in map(str, (item.get("external_ids") or {}).get("mal", [])):
             emit(item.get("id"))
             break
 elif mode == "episode":
@@ -411,32 +411,19 @@ elif mode == "episode":
                 h = server.get("headers") or {}
                 for st in server.get("streams") or []:
                     if st.get("url") and st.get("format") == "hls":
-                        emit(st["url"], h.get("Referer"), h.get("Origin"), es.get("file"), es.get("label"))
+                        emit(st["url"], h.get("Referer"), h.get("Origin"), es.get("file"))
 '
 
 miruro_fetch() {
     curl -s -A "$CHROME_UA" -L --max-time 30 --connect-timeout 10 "$@"
 }
 
-# malId y título en inglés de un anime de AnimeAV1: "mal<TAB>title".
-anime_info() {
-    local page
-    page="$(fetch "$ANIMEAV1/media/$1" | tr '\n' ' ')"
-    printf '%s\t%s\n' \
-        "$(printf '%s' "$page" | sed -nE "s|.*slug:\"$1\",malId:([0-9]+).*|\1|p" | head -n 1)" \
-        "$(printf '%s' "$page" | sed -nE 's|.*"en-us":"([^"]+)".*|\1|p' | head -n 1)"
-}
-
-# Busca el anime elegido en Miruro por su malId. Deja $MAL_ID y $MIRURO_ID.
 find_miruro() {
-    local info title q
-    [ -n "$MIRURO_ID" ] && return 0
-    info="$(anime_info "$slug")"
-    MAL_ID="${info%%$'\t'*}"
-    title="${info#*$'\t'}"
-    [ -z "$MAL_ID" ] && return 1
-    for q in "$titulo_elegido" "$title"; do
-        [ -z "$q" ] && continue
+    local q
+    [[ -n "$MIRURO_ID" ]] && return 0
+    [[ -n "$MAL_ID" ]] || return 1
+    for q in "$titulo_elegido" "$english"; do
+        [[ -n "$q" ]] || continue
         MIRURO_ID="$(miruro_fetch --get --data-urlencode "q=$q" "$MIRURO/search" \
             | "$PYTHON" -c "$MIRURO_PY" search "$MAL_ID" | tr -d '\r')"
         [ -n "$MIRURO_ID" ] && return 0
@@ -448,73 +435,105 @@ miruro_sources() {
     miruro_fetch "$MIRURO/watch/$MIRURO_ID/x?ep=$1" | "$PYTHON" -c "$MIRURO_PY" episode | tr -d '\r'
 }
 
-# Lee un master.m3u8 por la entrada y saca "video<TAB>audio<TAB>altura": la
-# variante más alta hasta 1080p y el audio japonés si va aparte. $1 = su URL.
-master_variant() {
-    awk -v master="$1" '
-        function abs(u,  base) {
-            if (u ~ /^https?:\/\//) return u
-            if (u ~ /^\//) { match(master, /^https?:\/\/[^\/]+/); return substr(master, 1, RLENGTH) u }
-            base = master; sub(/[?].*$/, "", base); sub(/[^\/]*$/, "", base); return base u
-        }
-        { sub(/\r$/, "") }
-        /^#EXT-X-MEDIA:.*TYPE=AUDIO/ && match($0, /URI="[^"]+"/) {
-            u = substr($0, RSTART + 5, RLENGTH - 6)
-            if ($0 ~ /LANGUAGE="ja/ || (audio == "" && $0 ~ /DEFAULT=YES/)) audio = abs(u)
-        }
-        /^#EXT-X-STREAM-INF/ { h = 0; if (match($0, /RESOLUTION=[0-9]+x[0-9]+/)) { h = substr($0, RSTART + 11, RLENGTH - 11); sub(/^[0-9]+x/, "", h) }; want = 1; next }
-        want && !/^#/ && NF {
-            want = 0; h += 0
-            if (h <= 1080) { if (fit == "" || h > fith) { fith = h; fit = abs($0) } }
-            else if (over == "" || h < overh) { overh = h; over = abs($0) }
-        }
-        END {
-            if (fit != "") printf "%s\t%s\t%s\n", fit, audio, (fith ? fith : "")
-            else if (over != "") printf "%s\t%s\t%s\n", over, audio, overh
-            else printf "%s\t\t\n", master
-        }'
+# Cada variante conserva su grupo de audio, aunque la pista vaya en otra lista.
+# Usamos una columna final opcional para que read no confunda audio vacío y altura.
+variants() {
+    "$PYTHON" -c '
+import re, sys
+from urllib.parse import urljoin
+
+base = sys.argv[1]
+audio, streams, pending = {}, [], None
+for line in sys.stdin:
+    line = line.strip()
+    if line.startswith(("#EXT-X-MEDIA:", "#EXT-X-STREAM-INF:")):
+        fields = dict(re.findall(r"([A-Z-]+)=(\"[^\"]*\"|[^,]+)", line))
+        fields = {k: v.strip(chr(34)) for k, v in fields.items()}
+        if line.startswith("#EXT-X-STREAM-INF:"):
+            pending = fields
+        elif fields.get("TYPE") == "AUDIO" and "URI" in fields:
+            group = fields.get("GROUP-ID")
+            rank = 2 if fields.get("LANGUAGE", "").startswith("ja") else int(fields.get("DEFAULT") == "YES")
+            if rank > audio.get(group, (-1, ""))[0]:
+                audio[group] = rank, urljoin(base, fields["URI"])
+    elif pending is not None and line and not line.startswith("#"):
+        h = pending.get("RESOLUTION", "").split("x")[-1]
+        if h.isdigit():
+            streams.append((int(h), urljoin(base, line), pending.get("AUDIO")))
+        pending = None
+seen = set()
+for h, video, group in sorted(streams, key=lambda s: -s[0]):
+    sound = audio.get(group, (0, ""))[1]
+    if group is None and len(audio) == 1:
+        sound = next(iter(audio.values()))[1]
+    if h not in seen and all(not u or u.startswith(("https://", "http://")) for u in (video, sound)):
+        print(h, video, sound, sep="\t")
+        seen.add(h)
+' "$1" | tr -d '\r'
 }
 
-# master_variant de un enlace de Miruro. Falla si el enlace no responde.
-pick_variant() {
-    local list
-    list="$(miruro_fetch -H "Referer: $2" ${3:+-H "Origin: $3"} "$1" | tr -d '\r')"
-    printf '%s' "$list" | grep -q '^#EXTM3U' || return 1
-    printf '%s\n' "$list" | master_variant "$1"
-}
-
-# Primer enlace de Miruro que responde para un episodio: deja $link, $referrer,
-# $origin, $sub_url y $sub_label. Con -s no hace falta que haya subtítulos.
-miruro_episode() {
-    local ep="$1" url ref org sub label
-    find_miruro || return 1
-    while IFS=$'\t' read -r url ref org sub label; do
-        [ -z "$url" ] && continue
-        [ "$RAW" == 0 ] && [ -z "$sub" ] && continue
-        variant="$(pick_variant "$url" "$ref" "$org")" || continue
-        link="$url" referrer="$ref" origin="$org" sub_url="$sub" sub_label="$label"
+choose_quality() {
+    local row
+    audio="" heights=""
+    if [[ -z "$playlist" ]]; then
+        [[ -z "$QUALITY" ]] || echo "El servidor no indica calidades. Se usará el enlace original." >&2
         return 0
-    done <<< "$(miruro_sources "$ep")"
+    fi
+    heights="$(cut -f1 <<< "$playlist" | sed 's/$/p/')"
+    case "$QUALITY" in
+        ''|best) row="$(head -n 1 <<< "$playlist")" ;;
+        worst) row="$(tail -n 1 <<< "$playlist")" ;;
+        *)
+            row="$(awk -v h="${QUALITY%p}" '$1 == h {print; exit}' <<< "$playlist")"
+            if [[ -z "$row" ]]; then
+                echo "Calidad $QUALITY no disponible. Se usará la mejor." >&2
+                row="$(head -n 1 <<< "$playlist")"
+            fi ;;
+    esac
+    IFS=$'\t' read -r _ link audio <<< "$row"
+}
+
+# Separador distinto del tabulador: Referer, Origin y subtítulo pueden estar vacíos.
+miruro_episode() {
+    local url ref org sub list
+    find_miruro || return 1
+    while IFS=$'\034' read -r url ref org sub; do
+        [[ "$url" =~ ^https?:// && ( "$RAW" == 1 || "$sub" =~ ^https?:// ) ]] || continue
+        list="$(miruro_fetch -H "Referer: $ref" ${org:+-H "Origin: $org"} "$url" | tr -d '\r')"
+        [[ "$list" == '#EXTM3U'* ]] || continue
+        link="$url" referrer="$ref" origin="$org" sub_url="$sub"
+        playlist="$(variants "$link" <<< "$list")"
+        choose_quality
+        return 0
+    done <<< "$(miruro_sources "$1" | tr '\t' '\034')"
     return 1
+}
+
+animeav1_episode() {
+    local resolved headers=() list field fields
+    resolved="$(resolve_episode "$slug" "$1")" || die "No hay vídeo SUB de AnimeAV1 para el episodio $1."
+    IFS=$'\t' read -r link referrer server <<< "$resolved"
+    origin="" playlist=""
+    if [[ "$server" == HLS || "$server" == Voe ]]; then
+        if [[ "$server" == HLS ]]; then
+            IFS=, read -r -a fields <<< "$ZILLA_HEADERS"
+            for field in "${fields[@]}"; do headers+=(-H "$field"); done
+        fi
+        list="$(curl -sL -A "$UA" --max-time 10 -e "$referrer" "${headers[@]}" "$link")"
+        [[ "$list" == *'#EXT-X-STREAM-INF'* ]] && playlist="$(variants "$link" <<< "$list")"
+    fi
+    choose_quality
 }
 
 # --- Saltar opening y ending (AniSkip) -----------------------------------------
 
-# Con los tiempos de AniSkip escribe dos archivos fuera de la carpeta temporal
-# (IINA los lee después de que ani-neko siga):
-#  - $CHAPTERS_FILE: capítulos Episodio / Opening / Ending (marcas en la barra).
-#  - saltar.lua: salta opening y ending una sola vez (si vuelves atrás no salta
-#    otra vez). Empieza encendido con -k; Shift+T lo enciende o apaga en mpv.
-# Imprime la ruta del script. Falla si AniSkip no tiene el episodio.
+# Marcas y salto integrados para mpv e IINA. Los tiempos se validan antes de escribir Lua.
 skip_script() {
-    local ep="$1" json ranges file
-    [[ "$ep" =~ ^[0-9]+$ ]] || return 1
-    if [ -z "$MAL_ID" ]; then
-        MAL_ID="$(anime_info "$slug" | cut -f1)"
-        [ -z "$MAL_ID" ] && return 1
-    fi
-    json="$(curl -s --max-time 15 "$ANISKIP/$MAL_ID/$ep?types%5B%5D=op&types%5B%5D=ed&episodeLength=0" | tr -d '\r')"
+    local ep="$1" json ranges
+    [[ "$ep" =~ ^[0-9]+$ && -n "$MAL_ID" ]] || return 1
+    json="$(curl -s --max-time 8 "$ANISKIP/$MAL_ID/$ep?types%5B%5D=op&types%5B%5D=ed&episodeLength=0" | tr -d '\r')"
     ranges="$(printf '%s' "$json" | jq -r 'select(.found) | .results | sort_by(.interval.startTime)[]
+        | select((.interval.startTime | type) == "number" and (.interval.endTime | type) == "number")
         | "  {\(.interval.startTime), \(.interval.endTime), \"\(if .skipType == "op" then "Opening" else "Ending" end)\"},"' \
         2>/dev/null | tr -d '\r')"
     [ -z "$ranges" ] && return 1
@@ -534,8 +553,7 @@ skip_script() {
              (if $len == 0 or $len - .prev > 2 then ch(.prev; ([$len, .prev + 1] | max); "Episodio") else empty end))
     ' 2>/dev/null | tr -d '\r' > "$CHAPTERS_FILE"
 
-    file="$HISTORY_DIR/saltar.lua"
-    cat > "$file" <<EOF
+    cat >> "$script" <<EOF
 local saltos = {
 $ranges
 }
@@ -558,17 +576,14 @@ mp.add_key_binding("T", "ani-neko-saltar", function()
     mp.osd_message("Saltar opening y ending: " .. (activo and "sí" or "no"))
 end)
 EOF
-    printf '%s\n' "$file"
 }
 
 # --- Descargas ---------------------------------------------------------------
 
-# Carpeta Descargas de cada sistema (+ /ani-neko), o la de -o / ANI_NEKO_DOWNLOAD_DIR.
+# Carpeta Descargas de cada sistema (+ /ani-neko), o ANI_NEKO_DOWNLOAD_DIR.
 download_dir() {
     local base="" win
-    if [ -n "$OUT_DIR" ]; then printf '%s\n' "$OUT_DIR"; return; fi
     if [ -n "${ANI_NEKO_DOWNLOAD_DIR:-}" ]; then printf '%s\n' "$ANI_NEKO_DOWNLOAD_DIR"; return; fi
-    if [ -n "$SET_DIR" ]; then printf '%s\n' "$SET_DIR"; return; fi
     case "$ENV" in
         windows) base="$(cygpath -u "$USERPROFILE")/Downloads" ;;
         wsl)
@@ -604,25 +619,15 @@ extinf_sum() {
 # y deja en la carpeta p1.m3u8 (y p2.m3u8) apuntando a los archivos locales.
 # Usa $DL_UA y $DL_H (cabeceras). Falla si curl es antiguo o falta algún trozo.
 hls_parallel() {
-    local dir="$1" label="$2" i=0 src list total missing pass base v a srcs=()
+    local dir="$1" label="$2" i=0 src list total missing base pass code
     shift 2
     curl --help all 2>/dev/null | grep -q -- '--parallel-max' || return 1
     mkdir -p "$dir" && : > "$dir/todo.cfg" || return 1
-    srcs=("$@")
-    while [ "$i" -lt "${#srcs[@]}" ]; do
-        src="${srcs[$i]}"
+    for src in "$@"; do
         i=$((i + 1))
         [ -z "$src" ] && continue
         list="$(curl -s -L -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$src" | tr -d '\r')"
         printf '%s\n' "$list" | grep -q '^#EXTM3U' || return 1
-        # Lista maestra (AnimeAV1): se cambia por la variante de 1080p y su audio.
-        if [ "$i" == 1 ] && printf '%s\n' "$list" | grep -q '^#EXT-X-STREAM-INF'; then
-            IFS=$'\t' read -r v a _ <<< "$(printf '%s\n' "$list" | master_variant "$src")"
-            [ -z "$v" ] || [ "$v" == "$src" ] && return 1
-            srcs=("$v" "${a:-${srcs[1]}}")
-            i=0
-            continue
-        fi
         # Por rangos de bytes: mejor que lo haga ffmpeg.
         printf '%s\n' "$list" | grep -q '^#EXT-X-STREAM-INF\|^#EXT-X-BYTERANGE' && return 1
         printf '%s\n' "$list" | awk -v base="$src" -v name="p$i" -v cfg="$dir/todo.cfg" '
@@ -631,7 +636,7 @@ hls_parallel() {
                 if (u ~ /^\//) { match(base, /^https?:\/\/[^\/]+/); return substr(base, 1, RLENGTH) u }
                 b = base; sub(/[?].*$/, "", b); sub(/[^\/]*$/, "", b); return b u
             }
-            function get(u, f) { printf "url = \"%s\"\noutput = \"%s\"\n", u, f >> cfg; return f }
+            function get(u, f) { if (u ~ /["\\]/) exit 1; printf "url = \"%s\"\noutput = \"%s\"\n", u, f >> cfg; return f }
             /^#EXT-X-(KEY|MAP)/ && match($0, /URI="[^"]+"/) {
                 u = substr($0, RSTART + 5, RLENGTH - 6)
                 if (u ~ /^data:/) { print; next }
@@ -646,13 +651,16 @@ hls_parallel() {
     total="$(grep -c '^output' "$dir/todo.cfg")"
     [ "$total" -gt 0 ] || return 1
 
-    # Dos pasadas: la segunda solo con los trozos que fallaron.
-    for pass in 1 2; do
+    # El servidor corta con 429 si se piden muchos trozos seguidos: hasta cinco
+    # pasadas, solo con los que fallaron y con una pausa cada vez más larga.
+    for pass in 1 2 3 4 5; do
+        [ "$pass" == 1 ] || sleep $((pass * 2))
         missing="$(grep -c '^output' "$dir/todo.cfg")"
         base=$((total - missing))
         ( cd "$dir" && curl -s -L -f --retry 3 --http1.1 --parallel --parallel-max 16 \
-            -A "$DL_UA" "${DL_H[@]}" -w '\n' -K todo.cfg ) \
-            | while read -r _; do
+            -A "$DL_UA" "${DL_H[@]}" -w '%{http_code}\n' -K todo.cfg ) \
+            | while read -r code; do
+                [[ "$code" == 2* ]] || continue
                 base=$((base + 1))
                 status_line "$label... $((base * 100 / total))%"
             done
@@ -670,7 +678,7 @@ hls_parallel() {
 # run_ffmpeg texto duración_esperada argumentos...: ffmpeg en silencio. Si hay
 # texto, enseña el porcentaje (o los minutos bajados si no se sabe la duración).
 run_ffmpeg() {
-    local label="$1" expected="$2" k v t rc
+    local label="$1" expected="$2" k v t
     shift 2
     MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' ffmpeg -hide_banner -nostdin -loglevel fatal -nostats \
         -progress pipe:1 -y "$@" 2>> "$WORKDIR/ffmpeg.log" \
@@ -686,50 +694,39 @@ run_ffmpeg() {
                 status_line "$label... $(printf '%02d:%02d' $((t / 60)) $((t % 60)))"
             fi
         done
-    rc="${PIPESTATUS[0]}"
-    return "$rc"
+    return "${PIPESTATUS[0]}"
 }
 
-# ffmpeg_download salida video audio subtítulos ua referer cabeceras_extra texto
-# (cabeceras extra: "Nombre:valor,..."). Los HLS se bajan a trozos en paralelo y
-# ffmpeg solo los junta; si eso falla, segundo intento con ffmpeg directo.
+# Intentar primero los segmentos en paralelo y, si fallan, la lista remota.
 ffmpeg_download() {
-    local out="$1" video="$2" audio="$3" subs="$4" ua="$5" referer="$6" extra="$7" label="$8"
-    local ff_h h tmp n try src_v src_a expected got show hls="$WORKDIR/hls" input=() args=() maps=()
-
-    DL_UA="$ua"
-    DL_H=(-H "Referer: $referer")
-    ff_h="Referer: $referer"$'\r\n'
-    if [ -n "$extra" ]; then
-        while IFS= read -r h; do
-            [ -z "$h" ] && continue
-            ff_h+="${h/:/: }"$'\r\n'
-            DL_H+=(-H "${h/:/: }")
-        done <<< "$(printf '%s' "$extra" | tr ',' '\n')"
+    local out="$1" video="$2" audio="$3" subs="$4" label="$5"
+    local ff_h tmp n try src_v src_a expected got show hls="$WORKDIR/hls" input=() args=() maps=()
+    local DL_UA="$CHROME_UA" DL_H=(-H "Referer: $referrer")
+    ff_h="Referer: $referrer"$'\r\n'
+    if [[ -n "$origin" ]]; then
+        DL_H+=(-H "Origin: $origin")
+        ff_h+="Origin: $origin"$'\r\n'
     fi
-
-    tmp="${out%.mkv}.part.mkv"
+    tmp="${out%.mkv}.$$.part.mkv"
     PART_FILE="$tmp"
     for try in 1 2; do
         rm -rf "$hls"
         src_v="$video" src_a="$audio" expected="" show="$label"
-        input=(-user_agent "$ua" -headers "$ff_h")
-        if [[ "$video" == *m3u8* ]]; then
-            if [ "$try" == 1 ] && hls_parallel "$hls" "$label" "$video" "$audio"; then
-                status_line "$label... 100%, guardando"
-                src_v="$(native_path "$hls/p1.m3u8" ffmpeg)"
-                src_a=""
-                [ -f "$hls/p2.m3u8" ] && src_a="$(native_path "$hls/p2.m3u8" ffmpeg)"
-                expected="$(extinf_sum < "$hls/p1.m3u8")"
-                input=()
-                show=""
-            else
-                expected="$(curl -s -A "$ua" "${DL_H[@]}" --max-time 30 "$video" | extinf_sum)"
-            fi
-            # Trozos con extensiones falsas (.html, .jpeg...).
-            input+=(-allowed_extensions ALL)
-            ffmpeg -hide_banner -h demuxer=hls 2>/dev/null | grep -q extension_picky && input+=(-extension_picky 0)
+        input=(-user_agent "$DL_UA" -headers "$ff_h")
+        if [ "$try" == 1 ] && hls_parallel "$hls" "$label" "$video" "$audio"; then
+            status_line "$label... 100%, guardando"
+            src_v="$(native_path "$hls/p1.m3u8" ffmpeg)"
+            src_a=""
+            [ -f "$hls/p2.m3u8" ] && src_a="$(native_path "$hls/p2.m3u8" ffmpeg)"
+            expected="$(extinf_sum < "$hls/p1.m3u8")"
+            input=()
+            show=""
+        else
+            expected="$(curl -s -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$video" | extinf_sum)"
         fi
+        # Trozos con extensiones falsas (.html, .jpeg...).
+        input+=(-allowed_extensions ALL)
+        ffmpeg -hide_banner -h demuxer=hls 2>/dev/null | grep -q extension_picky && input+=(-extension_picky 0)
 
         args=("${input[@]}" -i "$src_v")
         maps=(-map 0:v:0)
@@ -751,8 +748,8 @@ ffmpeg_download() {
         run_ffmpeg "$show" "$expected" "${args[@]}" "${maps[@]}" -c:v copy -c:a copy "$(native_path "$tmp" ffmpeg)" && {
             got="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$(native_path "$tmp" ffprobe)" 2>/dev/null | tr -d '\r')"
             # Comprueba que no se ha cortado (duración frente a la suma de los trozos).
-            if [ -z "$expected" ] || awk -v g="${got:-0}" -v e="$expected" 'BEGIN { exit !(g >= e * 0.97) }'; then
-                mv -f "$tmp" "$out"
+            if [[ -s "$tmp" && -n "$got" ]] && { [ -z "$expected" ] || awk -v g="${got:-0}" -v e="$expected" 'BEGIN { exit !(g >= e * 0.97) }'; }; then
+                mv -f "$tmp" "$out" || return 1
                 rm -rf "$hls"
                 PART_FILE=""
                 return 0
@@ -765,651 +762,372 @@ ffmpeg_download() {
     return 1
 }
 
-# Descarga un episodio tal como se ve: de AnimeAV1 (subtítulos en español dentro
-# del vídeo). Con -s, de Miruro en japonés sin subtítulos. Si AnimeAV1 no lo tiene,
-# Miruro con los subtítulos aparte en el .mkv.
-# Enseña una sola línea por episodio que se va actualizando.
 download_episode() {
-    local ep="$1" dir name file video audio height subs resolved server label
-
-    dir="$(download_dir)/$(safe_name "$titulo_elegido")"
-    name="$(safe_name "$titulo_elegido") - $( [[ "$ep" =~ ^[0-9]+$ ]] && printf '%02d' "$ep" || printf '%s' "$ep")"
-    file="$dir/$name.mkv"
-    if [ -f "$file" ]; then
-        echo -e "${GREEN}✓${NC} Episodio $ep (ya estaba descargado)"
+    local ep="$1" dir name file label subs="" link audio origin referrer sub_url playlist heights
+    name="$(safe_name "$titulo_elegido")"
+    dir="$(download_dir)/$name"
+    [[ -n "$name" ]] && mkdir -p "$dir" || return 1
+    [[ "$ep" != [0-9] ]] || ep="0$ep"
+    file="$dir/$name - $ep.mkv"
+    [[ "$RAW" == 1 ]] && file="${file%.mkv} (sin subtítulos).mkv"
+    if [[ -f "$file" ]]; then
+        echo "Ya descargado: $file"
         return 0
     fi
-    mkdir -p "$dir" || return 1
-
-    status_line "Descargando episodio $ep..."
-    if [ "$RAW" == 0 ] && resolved="$(resolve_episode "$slug" "$ep")"; then
-        IFS=$'\t' read -r link referrer server <<< "$resolved"
-        label="Descargando episodio $ep"
-        if [ "$server" == "HLS" ]; then
-            ffmpeg_download "$file" "$link" "" "" "$UA" "$referrer" "$ZILLA_HEADERS" "$label"
-        else
-            ffmpeg_download "$file" "$link" "" "" "$UA" "$referrer" "" "$label"
-        fi && { downloaded_ok "$file" "$ep"; return 0; }
+    label="Descargando episodio $1"
+    status_line "$label..."
+    miruro_episode "$1" || { echo " No hay una versión compatible en Miruro." >&2; return 1; }
+    if [[ "$RAW" == 0 ]]; then
+        subs="$WORKDIR/subs"
+        miruro_fetch -f -H "Referer: $referrer" ${origin:+-H "Origin: $origin"} -o "$subs" "$sub_url" &&
+            [[ -s "$subs" ]] || { echo " No se pudieron obtener los subtítulos en español." >&2; return 1; }
     fi
-
-    if miruro_episode "$ep"; then
-        IFS=$'\t' read -r video audio height <<< "$variant"
-        subs=""
-        if [ "$RAW" == 0 ]; then
-            subs="$WORKDIR/subs-$ep"
-            if ! miruro_fetch -f -H "Referer: $referrer" ${origin:+-H "Origin: $origin"} -o "$subs" "$sub_url" || [ ! -s "$subs" ]; then
-                subs=""
-            fi
-        fi
-        if [ "$RAW" == 1 ] || [ -n "$subs" ]; then
-            label="Descargando episodio $ep$([ "$RAW" == 1 ] && echo " sin subtítulos")"
-            ffmpeg_download "$file" "$video" "$audio" "$subs" "$CHROME_UA" "$referrer" "${origin:+Origin:$origin}" "$label" && {
-                downloaded_ok "$file" "$ep"; return 0; }
-        fi
-    fi
-
-    status_line ""
-    if [ "$RAW" == 1 ]; then
-        echo -e "${RED}✗${NC} Episodio $ep: no hay versión sin subtítulos"
+    if ffmpeg_download "$file" "$link" "$audio" "$subs" "$label"; then
+        status_line "Descargado: $file"
+        echo
     else
-        echo -e "${RED}✗${NC} Episodio $ep: no se ha podido descargar"
+        echo " Falló la descarga del episodio $1." >&2
+        return 1
     fi
+}
+
+download_episodes() {
+    local ep failures=0
+    need ffmpeg ffprobe
+    for ep in $1; do
+        download_episode "$ep" || (( failures++ ))
+    done
+    (( failures == 0 ))
+}
+
+# --- Historial y menús -------------------------------------------------------
+
+history_query() {
+    jq -r "$@" < "$HISTORY_FILE" | tr -d '\r'
+}
+
+# Escribir en el mismo directorio y sustituir solo si jq produjo JSON válido.
+save_history() {
+    local tmp
+    tmp="$(mktemp "$HISTORY_DIR/.history.XXXXXX")" || return 1
+    if jq -e --arg anime "$titulo_elegido" --arg cap "$ep" --arg pos "$1" --argjson stamp "$stamp" --arg mode "$2" '
+        if $mode == "resume" and (.[$anime].updated != $stamp or .[$anime].last_cap != ($cap|tonumber))
+        then . else .[$anime] |= (. + {last_cap:($cap|tonumber), progress:$pos, updated:$stamp}) end
+    ' < "$HISTORY_FILE" > "$tmp" && mv -f "$tmp" "$HISTORY_FILE"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    echo "No se pudo guardar el historial." >&2
     return 1
 }
 
-downloaded_ok() {
-    local h
-    h="$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$(native_path "$1" ffprobe)" 2>/dev/null | tr -d '\r')"
-    status_line ""
-    echo -e "${GREEN}✓${NC} Episodio $2 descargado${h:+ (${h}p)}"
+history_rows() {
+    history_query --arg q "$QUERY" '
+        to_entries | sort_by(-(.value.updated // 0))[] | select(.key | ascii_downcase | contains($q | ascii_downcase))
+        | [.key, "Episodio \(.value.last_cap)", (.value.progress // "00:00:00"),
+           (if .value.updated then (.value.updated | strftime("%d/%m/%Y")) else "-" end)] | @tsv'
 }
 
-# Rangos de episodios: "5", "1-12", "1-2 4-5" o "1-2,4-5".
-RANGE_RE='^[0-9]+(\.[0-9]+)?(-[0-9]+(\.[0-9]+)?)?([ ,]+[0-9]+(\.[0-9]+)?(-[0-9]+(\.[0-9]+)?)?)*$'
-
-# Episodios de $ep_list que entran en el rango ($1 o el de -r), en orden.
-range_episodes() {
-    printf '%s\n' "$ep_list" | awk -v spec="${1:-$RANGE}" '
-        BEGIN {
-            n = split(spec, parts, /[ ,]+/)
-            for (i = 1; i <= n; i++) {
-                if (parts[i] == "") continue
-                a = parts[i]; b = parts[i]
-                if (index(parts[i], "-")) { a = substr(parts[i], 1, index(parts[i], "-") - 1); b = substr(parts[i], index(parts[i], "-") + 1) }
-                if (a + 0 > b + 0) { t = a; a = b; b = t }
-                k++; lo[k] = a + 0; hi[k] = b + 0
-            }
-        }
-        { for (i = 1; i <= k; i++) if ($1 + 0 >= lo[i] && $1 + 0 <= hi[i]) { print; next } }'
+menu() {
+    local prompt="$1"
+    shift
+    fzf --reverse --cycle --height=80% --border --prompt="$prompt" "${menu_flags[@]}" "$@" | tr -d '\r'
 }
 
-# Pide qué episodios bajar, con el que estabas viendo ya escrito. Esc cancela.
-ask_episodes() {
-    local spec
-    spec="$(fzf --print-query --query="$1" --prompt="Episodios a descargar: " \
-        --header="Enter para descargar · Ejemplos: 3 · 1-12 · 1-2 4-5" \
-        --height=5 --border --info=hidden < /dev/null)"
-    spec="$(printf '%s' "$spec" | head -n 1 | sed 's/^[ ,]*//; s/[ ,]*$//')"
-    [ -z "$spec" ] && return 1
-    if ! [[ "$spec" =~ $RANGE_RE ]]; then
-        echo -e "${RED}No entiendo '$spec'.${NC} Ejemplos: 3, 1-12, 1-2 4-5" >&2
-        return 1
+# El primer campo (slug o título del historial) se mantiene fuera de fzf.
+pick_anime() {
+    local rows="$1" choice index="$INDEX"
+    if [[ -z "$index" ]]; then
+        if [[ "$rows" == *$'\n'* ]]; then
+            choice="$(awk -F '\t' '{printf "%d %s\n", NR, $2}' <<< "$rows" | menu "Elige anime: ")"
+            [[ -n "$choice" ]] || exit 0
+            index="${choice%% *}"
+        else
+            index=1
+        fi
     fi
-    printf '%s\n' "$spec"
+    selected="$(awk -v n="$index" 'NR == n {print; exit}' <<< "$rows")"
+    [[ -n "$selected" ]] || die "No existe el resultado $index."
 }
 
-# Descarga los episodios del rango ($1, -r o el elegido) uno detrás de otro.
-download_episodes() {
-    local spec="${1:-$RANGE}" eps ep total=0 ok=0
-    if [ -n "$spec" ]; then eps="$(range_episodes "$spec")"; else eps="$capi"; fi
-    if [ -z "$eps" ]; then
-        echo -e "${RED}No hay episodios en $spec${NC} (este anime tiene: $(printf '%s\n' "$ep_list" | head -n 1)-$(printf '%s\n' "$ep_list" | tail -n 1))."
-        return 1
+choose_anime() {
+    local rows selected
+    if [[ "$MODE" == history ]]; then
+        rows="$(history_rows | awk -F '\t' '{print $1 "\t" $1 " · " $2 " · " $3}')"
+        [[ -n "$rows" ]] || die "No hay coincidencias en el historial."
+        pick_anime "$rows"
+        titulo_elegido="${selected%%$'\t'*}"
+        rows="$(search_anime "$titulo_elegido")"
+        slug="$(awk -F '\t' -v t="$titulo_elegido" '$2 == t {print $1; exit}' <<< "$rows")"
+        [[ -n "$slug" ]] || die "No se encontró $titulo_elegido en AnimeAV1."
+        if [[ -z "$RANGE" ]]; then
+            RANGE="$(history_query --arg t "$titulo_elegido" '.[$t].last_cap')"
+            progress="$(history_query --arg t "$titulo_elegido" '.[$t].progress // "00:00:00"')"
+        fi
+    else
+        rows="$(search_anime "$QUERY")"
+        [[ -n "$rows" ]] || die "No hay resultados para $QUERY. Comprueba la conexión con AnimeAV1."
+        pick_anime "$rows"
+        IFS=$'\t' read -r slug titulo_elegido <<< "$selected"
     fi
-    for ep in $eps; do
-        total=$((total + 1))
-        download_episode "$ep" && ok=$((ok + 1))
+    echo "Anime: $titulo_elegido"
+    load_season
+}
+
+# Intervalo inclusivo sobre el catálogo real, también con especiales decimales.
+episodes() {
+    local spec="$1" first last
+    if [[ -z "$spec" ]]; then
+        if [[ "$ep_list" != *$'\n'* ]]; then echo "$ep_list"; return; fi
+        spec="$(menu "Elige episodio: " --multi <<< "$ep_list")"
+        [[ -n "$spec" ]] || return 1
+        spec="${spec%%$'\n'*} ${spec##*$'\n'}"
+    fi
+    [[ "$spec" == -1 ]] && spec="${ep_list##*$'\n'}"
+    spec="${spec/ /-}"
+    first="${spec%%-*}" last="${spec#*-}"
+    [[ "$first" == 0 && "$spec" == *-* ]] && first="${ep_list%%$'\n'*}"
+    [[ "$last" == -1 ]] && last="${ep_list##*$'\n'}"
+    awk -v a="$first" -v b="$last" '
+        $1 == a {start=NR}
+        $1 == b {end=NR}
+        {ep[NR]=$1}
+        END {if (start && end >= start) for (i=start; i<=end; i++) print ep[i]}
+    ' <<< "$ep_list"
+}
+
+next_action() {
+    local op value choices
+    local items=(Siguiente Repetir Anterior "Elegir episodio" Descargar)
+    [[ "$heights" == *$'\n'* ]] && items+=("Cambiar calidad")
+    while :; do
+        op="$(printf '%s\n' "${items[@]}" Salir | menu "Reproduciendo episodio $ep de $titulo_elegido: ")"
+        case "$op" in
+            Siguiente|Anterior)
+                choices="$(awk -v current="$ep" -v op="$op" '
+                    $1 == current {if (op == "Anterior") print prev; else if (getline > 0) print; exit}
+                    {prev=$1}' <<< "$ep_list")"
+                [[ -n "$choices" ]] || { echo "No hay otro episodio en esa dirección."; continue; } ;;
+            Repetir) choices="$ep" ;;
+            "Elegir episodio") choices="$(episodes)" || continue ;;
+            Descargar) download_episodes "$ep"; continue ;;
+            "Cambiar calidad")
+                value="$(menu "Elige calidad: " <<< "$heights")"
+                [[ -n "$value" ]] || continue
+                QUALITY="$value" choices="$ep" ;;
+            *) return 1 ;;
+        esac
+        [[ -n "$choices" ]] && { queue="$choices"; return 0; }
     done
-    echo -e "${GREEN}Listo:${NC} $ok de $total en $(download_dir)/$(safe_name "$titulo_elegido")"
 }
 
 # --- Reproducción ------------------------------------------------------------
 
-# Reproductor en macOS: IINA (como ani-cli) y, si no está, mpv.
-# Se puede forzar con ANI_NEKO_PLAYER=mpv.
-macos_player() {
-    local p list="iina /Applications/IINA.app/Contents/MacOS/iina-cli mpv"
-    [ "$SET_PLAYER" == mpv ] && list="mpv iina /Applications/IINA.app/Contents/MacOS/iina-cli"
-    for p in ${ANI_NEKO_PLAYER:-} $list; do
-        command -v "$p" >/dev/null 2>&1 && { printf '%s\n' "$p"; return 0; }
+select_player() {
+    local p candidates=()
+    case "$ENV:$PLAYER" in
+        termux:|termux:vlc) KIND=android; need am; return ;;
+        windows:vlc|wsl:vlc) candidates=(vlc.exe vlc) ;;
+        macos:vlc) candidates=(vlc /Applications/VLC.app/Contents/MacOS/VLC) ;;
+        *:mpv) candidates=(mpv mpv.exe) ;;
+        macos:)
+            candidates=(iina /Applications/IINA.app/Contents/MacOS/iina-cli mpv vlc /Applications/VLC.app/Contents/MacOS/VLC)
+            # IINA puede seguir abierta al terminar el vídeo. mpv sí avisa al acabar cada episodio.
+            if [[ "$queue" == *$'\n'* ]] && command -v mpv >/dev/null; then candidates=(mpv); fi ;;
+        windows:|wsl:) candidates=(mpv.exe mpv vlc.exe vlc) ;;
+        linux:) candidates=(mpv vlc) ;;
+        *) candidates=("$PLAYER") ;;
+    esac
+    for p in "${candidates[@]}"; do
+        command -v "$p" >/dev/null 2>&1 || continue
+        PLAYER="$p"
+        case "${p##*/}" in
+            *iina*) KIND=iina ;;
+            *vlc*|VLC) KIND=vlc ;;
+            *) KIND=mpv ;;
+        esac
+        return 0
     done
-    return 1
+    die "No se encontró el reproductor. Instala ${candidates[0]} o define ANI_NEKO_PLAYER."
 }
 
-# mpv en primer plano. Deja en $pos el minuto en el que se cerró (línea "AV:")
-# y en $END_REASON si acabó el episodio ("End of file") o lo cerraste ("Quit").
-# Las variables MSYS evitan que Git Bash reescriba enlaces y cabeceras para mpv.exe.
-run_mpv() {
-    local player="$1" link="$2" referrer="$3" title="$4" log="$WORKDIR/mpv.log"
-    shift 4
-    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$player" --start="$progress" --referrer="$referrer" "$@" \
-        --msg-level=ffmpeg=no --force-media-title="$title" -- "$link" > "$log"
-    pos="$(grep -aoE 'AV: [0-9]{2}:[0-9]{2}:[0-9]{2}' "$log" | tail -n 1 | sed 's/AV: //')"
-    END_REASON="$(grep -aoE 'Exiting\.\.\. \([^)]*\)' "$log" | tail -n 1)"
-}
-
-# Abre el enlace en el reproductor del sistema y deja en $pos el minuto alcanzado.
-play() {
-    local link="$1" referrer="$2" server="$3" title="$4" origin="$5" skip="$6" player o
-    local opts=() iina_opts=()
-
-    # Zilla exige cabeceras CORS; algunos HLS usan extensiones de segmento falsas.
-    if [ "$server" == "HLS" ]; then
+# Cada reproductor tiene su propia carpeta, que sigue viva si sales del menú.
+mpv_options() {
+    local script="$session/neko.lua" CHAPTERS_FILE="$session/chapters.txt" flags option
+    local opts=(--referrer="$referrer" --force-media-title="$title" --start="$progress"
+          --stream-lavf-o=allowed_extensions=ALL --ytdl=no) skip_flags=()
+    if [[ "$server" == HLS ]]; then
         opts+=(--http-header-fields="$ZILLA_HEADERS")
-    elif [ -n "$origin" ]; then
-        opts+=(--http-header-fields="Origin: $origin")
+    elif [[ "$server" == Miruro ]]; then
+        opts+=("--alang=ja,jpn,jp" --sid=no --user-agent="$CHROME_UA")
+        [[ -z "$origin" ]] || opts+=(--http-header-fields="Origin: $origin")
     fi
-    opts+=(--stream-lavf-o=allowed_extensions=ALL)
-    # Miruro trae varias pistas de audio: japonés primero.
-    [ "$server" == "Miruro" ] && opts+=(--alang=ja,jpn,jp)
-    # Empieza al 100 % y se puede subir hasta el 200 %.
-    opts+=(--volume-max=200 --volume=100)
-    # Los enlaces ya son directos: sin yt-dlp, que solo retrasa si algo falla.
-    opts+=(--ytdl=no)
-    # Marcas de Opening y Ending en la barra (en Windows, ruta de Windows).
-    [ -n "$skip" ] && [ -s "$CHAPTERS_FILE" ] && case "$ENV" in
-        wsl|windows) opts+=(--chapters-file="$(native_path "$CHAPTERS_FILE" "$(command -v mpv.exe >/dev/null 2>&1 && echo mpv.exe || echo mpv)")") ;;
-        *)           opts+=(--chapters-file="$CHAPTERS_FILE") ;;
-    esac
 
-    pos=0
-    END_REASON=""
-    case "$ENV" in
-        macos)
-            player="$(macos_player)"
-            # IINA se abre aparte y no avisa al acabar: -a y -r necesitan mpv.
-            if [ "$AUTO" == 1 ] && [ "$(basename "$player")" != "mpv" ]; then
-                if command -v mpv >/dev/null 2>&1; then
-                    player=mpv
-                else
-                    echo -e "${YELLOW}Con IINA no se puede pasar solo al siguiente episodio. Instala mpv: brew install mpv${NC}"
-                fi
-            fi
-            [ -n "$skip" ] && opts+=(--script="$skip")
-            if [ "$(basename "$player")" == "mpv" ]; then
-                run_mpv "$player" "$link" "$referrer" "$title" "${opts[@]}"
-            else
-                # IINA recibe las opciones de mpv con el prefijo --mpv- y se abre en
-                # segundo plano (como ani-cli); la posición la recuerda IINA.
-                [ -n "$progress" ] && [ "$progress" != "00:00:00" ] && [ "$progress" != "0" ] \
-                    && iina_opts+=(--mpv-start="$progress")
-                for o in "${opts[@]}"; do
-                    case "$o" in --volume=*|--volume-max=*|--script=*) continue ;; esac
-                    iina_opts+=("--mpv-${o#--}")
-                done
-                # IINA aplica las --mpv- con mpv ya arrancado: así no carga scripts y su
-                # tope de volumen (100 %) manda. Por eso van como ajustes de IINA en la
-                # línea de órdenes (-clave valor): macOS solo los usa en esta ventana y no
-                # cambian los ajustes guardados de IINA. El script (-k) va en "scripts":
-                # libmpv no acepta ahí los nombres con sufijo (-append, -remove...).
-                iina_prefs=(-maxVolume 200 -enableInitialVolume YES -initialVolume 100)
-                # En IINA las teclas no llegan al script (Shift+T no va): solo se carga con -k.
-                [ -n "$skip" ] && [ "$SKIP" == 1 ] && iina_prefs+=(-enableAdvancedSettings YES -userOptions "((\"scripts\", \"$skip\"))")
-                nohup "$player" "${iina_prefs[@]}" \
-                    --no-stdin --mpv-referrer="$referrer" "${iina_opts[@]}" \
-                    --mpv-force-media-title="$title" "$link" >/dev/null 2>&1 &
-                pos="00:00:00"
-            fi
-            ;;
-        wsl|windows)
-            # mpv.exe de Windows si está en el PATH (como ani-cli); en WSL, si no,
-            # el mpv de Linux (en Windows 11 se ve con WSLg).
-            if command -v mpv.exe >/dev/null 2>&1; then
-                player=mpv.exe
-            elif command -v mpv >/dev/null 2>&1; then
-                player=mpv
-            elif [ "$ENV" == "windows" ]; then
-                echo -e "${RED}No se encontro mpv.${NC} Instalalo con: ${GREEN}scoop bucket add extras; scoop install mpv${NC}"
-            else
-                echo -e "${RED}No se encontro mpv.${NC} Instala mpv en Ubuntu (${GREEN}sudo apt install mpv${NC}) o mpv.exe en Windows."
-            fi
-            [ -n "$skip" ] && opts+=(--script="$(native_path "$skip" "$player")")
-            [ -n "$player" ] && run_mpv "$player" "$link" "$referrer" "$title" "${opts[@]}"
-            ;;
-        termux)
-            if pm list packages | grep -q 'org.videolan.vlc'; then
-                am start -a android.intent.action.VIEW -d "$link" -n org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity
-            else
-                termux-open-url "$link"
-            fi
-            ;;
-        linux)
-            [ -n "$skip" ] && opts+=(--script="$skip")
-            command -v mpv >/dev/null 2>&1 && run_mpv mpv "$link" "$referrer" "$title" "${opts[@]}"
-            ;;
-    esac
-}
-
-# --- Historial ---------------------------------------------------------------
-
-init_history() {
-    mkdir -p "$HISTORY_DIR"
-    [[ -f "$HISTORY_FILE" ]] || echo "{}" > "$HISTORY_FILE"
-}
-
-# jq sobre el historial (tr quita el \r del jq de Windows).
-history_query() {
-    jq -r "$@" "$HISTORY_FILE" | tr -d '\r'
-}
-
-get_last_cap() {
-    history_query --arg anime "$1" '.[$anime].last_cap // ""'
-}
-
-get_progress() {
-    history_query --arg anime "$1" '.[$anime].progress // "00:00:00"'
-}
-
-# Último anime visto (el de fecha más reciente; los guardados sin fecha cuentan como antiguos).
-last_anime() {
-    history_query 'to_entries | sort_by(.value.updated // 0) | last | .key // ""'
-}
-
-# --- Ajustes -----------------------------------------------------------------
-
-load_settings() {
-    local k v
-    [ -f "$SETTINGS_FILE" ] || return 0
-    while IFS='=' read -r k v; do
-        v="${v%$'\r'}"
-        case "$k" in
-            carpeta)     SET_DIR="$v" ;;
-            reproductor) [ "$v" == iina ] || [ "$v" == mpv ] && SET_PLAYER="$v" ;;
-        esac
-    done < "$SETTINGS_FILE"
-}
-
-save_settings() {
-    {
-        [ -n "$SET_DIR" ] && printf 'carpeta=%s\n' "$SET_DIR"
-        [ -n "$SET_PLAYER" ] && printf 'reproductor=%s\n' "$SET_PLAYER"
-    } > "$SETTINGS_FILE"
-}
-
-# Nombre corto del reproductor que se usará en macOS.
-player_name() {
-    case "$(basename "$(macos_player)")" in
-        mpv) echo mpv ;;
-        *)   echo IINA ;;
-    esac
-}
-
-# Cambia la carpeta de descargas: sale escrita la actual; vacía = la de siempre.
-settings_folder() {
-    local dir
-    # Esc (130) cancela; Enter sale con 1 porque no hay nada que elegir, solo escribir.
-    dir="$(fzf --print-query --query="$(download_dir)" --prompt="Carpeta: " \
-        --header="Enter para guardar · Borra todo y Enter para volver a Descargas/ani-neko" \
-        --height=5 --border --info=hidden < /dev/null)"
-    [ $? -gt 1 ] && return
-    dir="$(printf '%s\n' "$dir" | head -n 1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    case "$dir" in "~") dir="$HOME" ;; "~/"*) dir="$HOME/${dir#\~/}" ;; esac
-    # Rutas de Windows (C:\...) en Git Bash o WSL.
-    if [[ "$dir" =~ ^[A-Za-z]:[\\/] ]]; then
-        case "$ENV" in
-            windows) dir="$(cygpath -u "$dir")" ;;
-            wsl)     dir="$(wslpath -u "$dir")" ;;
-        esac
+    # libmpv no imprime el contador de la terminal. Guardar la última posición conocida.
+    cat > "$script" <<'LUA'
+local last
+mp.observe_property("time-pos", "number", function(_, t)
+    if t then last = math.floor(t) end
+end)
+mp.register_event("shutdown", function()
+    if not last then return end
+    local f = io.open(mp.get_script_file() .. ".pos", "w")
+    if f then
+        f:write(string.format("%02d:%02d:%02d", math.floor(last/3600), math.floor(last/60)%60, last%60))
+        f:close()
+    end
+end)
+LUA
+    if [[ "$SKIP" == 1 && "$KIND" == mpv && -n "$MAL_ID" ]] && command -v ani-skip >/dev/null; then
+        flags="$(ani-skip -i "$MAL_ID" -e "$ep" 2>/dev/null)" || flags=""
+        read -r -a skip_flags <<< "$flags"
     fi
-    if [ -z "$dir" ]; then
-        SET_DIR=""
-    elif mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ]; then
-        SET_DIR="$dir"
-    else
-        echo -e "${RED}No se puede usar esa carpeta:${NC} $dir"
-        return
-    fi
-    save_settings
-}
-
-# Historial: Enter en un anime lo borra (pregunta antes).
-settings_history() {
-    local line anime confirm
-    while :; do
-        line="$( { printf '%s\n' "Volver" "Borrar todo el historial"
-            history_query 'to_entries | sort_by(-(.value.updated // 0)) | .[]
-                | "\(.key)  ·  ep \(.value.last_cap)  ·  \(.value.progress // "00:00:00")"'; } \
-            | fzf --prompt="Historial > " --header="Enter en un anime para quitarlo" \
-                --reverse --cycle --height=~20 --border)"
-        case "$line" in
-            ""|Volver) return ;;
-            "Borrar todo el historial")
-                confirm="$(printf '%s\n' No Sí | fzf --prompt="¿Borrar todo el historial? " --reverse --height=~4 --border)"
-                [ "$confirm" == Sí ] && echo "{}" > "$HISTORY_FILE"
-                ;;
-            *)
-                anime="${line%%  ·  ep *}"
-                confirm="$(printf '%s\n' No Sí | fzf --prompt="¿Quitar $anime? " --reverse --height=~4 --border)"
-                if [ "$confirm" == Sí ]; then
-                    local tmp
-                    tmp="$(mktemp)"
-                    jq --arg anime "$anime" 'del(.[$anime])' "$HISTORY_FILE" > "$tmp" && mv "$tmp" "$HISTORY_FILE"
-                fi
-                ;;
-        esac
-    done
-}
-
-# Menú Ajustes (después de ver un episodio). Se guarda en ~/ani-es/ajustes.
-# El reproductor solo sale en macOS con IINA y mpv instalados (si no, no hay qué elegir).
-settings_menu() {
-    local op items v
-    while :; do
-        items=("Carpeta de descargas: $(download_dir)" "Historial")
-        if [ "$ENV" == macos ] && command -v mpv >/dev/null 2>&1 \
-            && { command -v iina >/dev/null 2>&1 || [ -x /Applications/IINA.app/Contents/MacOS/iina-cli ]; }; then
-            items+=("Reproductor: $(player_name)")
+    if [[ -z "$flags" ]]; then
+        if skip_script "$ep"; then
+            opts+=(--chapters-file="$(native_path "$CHAPTERS_FILE" "$PLAYER")")
+        elif [[ "$SKIP" == 1 ]]; then
+            echo "No hay tiempos de AniSkip para este episodio." >&2
         fi
-        op="$(printf '%s\n' "${items[@]}" "Volver" | fzf --prompt="Ajustes > " --reverse --cycle --height=~8 --border)"
-        case "$op" in
-            Carpeta*)     settings_folder ;;
-            Historial)    settings_history ;;
-            Reproductor*)
-                v="$(printf '%s\n' IINA mpv | fzf --prompt="Reproductor (ahora $(player_name)) > " --reverse --cycle --height=~5 --border)"
-                case "$v" in
-                    IINA) SET_PLAYER=iina ;;
-                    mpv)  SET_PLAYER=mpv ;;
-                    *)    continue ;;
-                esac
-                save_settings
-                ;;
-            *) return ;;
-        esac
-    done
-}
-
-show_history() {
-    if [ "$(history_query 'length')" == 0 ]; then
-        echo "El historial está vacío."
-        return
     fi
-    printf "%-42s %4s  %-8s  %s\n" "Anime" "Ep" "Minuto" "Fecha"
-    history_query 'to_entries | sort_by(-(.value.updated // 0)) | .[]
-        | [.key, (.value.last_cap | tostring), (.value.progress // "00:00:00"),
-           (if .value.updated then (.value.updated | strftime("%d/%m/%Y")) else "-" end)] | @tsv' \
-        | while IFS=$'\t' read -r anime cap minute date; do
-            printf "%-42.42s %4s  %-8s  %s\n" "$anime" "$cap" "$minute" "$date"
-        done
-}
-
-clear_history() {
-    local answer
-    read -rp "¿Borrar todo el historial? (s/n): " answer
-    if [[ "$answer" =~ ^[SsYy]$ ]]; then
-        echo "{}" > "$HISTORY_FILE"
-        echo "Historial borrado."
+    if [[ "$KIND" == iina ]]; then
+        args+=(--no-stdin --keep-running -enableAdvancedSettings YES -userOptions "((\"scripts\", \"$script\"))")
+        for option in "${opts[@]}"; do args+=("--mpv-${option#--}"); done
+        [[ -z "$audio" ]] || args+=("--mpv-audio-files=${audio//:/\\:}")
+        args+=("$link")
+    else
+        args+=("${opts[@]}" --script="$(native_path "$script" "$PLAYER")" "${skip_flags[@]}")
+        [[ -z "$audio" ]] || args+=(--audio-file="$audio")
+        args+=(-- "$link")
     fi
 }
 
-save_history() {
-    local tmp
-    tmp="$(mktemp)"
-    jq --arg anime "$1" --arg cap "$2" --arg progress "$3" \
-        '.[$anime] = {last_cap: ($cap|tonumber), progress: $progress, updated: (now|floor)}' \
-        "$HISTORY_FILE" > "$tmp"
-    mv "$tmp" "$HISTORY_FILE"
+prepare_player() {
+    local title="$titulo_elegido · Episodio $ep" component seconds
+    args=("$PLAYER" "${player_flags[@]}")
+    case "$KIND" in
+        mpv|iina) mpv_options ;;
+        vlc)
+            seconds="$(awk -F: '{for(i=1;i<=NF;i++) t=t*60+$i; print t+0}' <<< "$progress")"
+            [[ "$RAW" == 1 ]] && args+=(--no-spu --http-user-agent="$CHROME_UA")
+            args+=(--play-and-exit --no-one-instance --http-referrer="$referrer" --start-time="$seconds"
+                --meta-title="$title" --audio-language=ja "$link")
+            [[ -z "$audio" ]] || args+=(":input-slave=$audio") ;;
+        android)
+            component=is.xyz.mpv/.MPVActivity
+            [[ "$PLAYER" == vlc ]] && component=org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity
+            args=(am start -a android.intent.action.VIEW -n "$component" -d "$link" -e title "$title") ;;
+    esac
+}
+
+run_player() {
+    local rc pos log="$session/player.log"
+    local -x MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+    if [[ "$WAIT" == 1 ]]; then
+        "${args[@]}" 2>&1 | tee "$log"
+        rc="${PIPESTATUS[0]}"
+    else
+        "${args[@]}" > "$log" 2>&1
+        rc=$?
+    fi
+    if [[ -s "$session/neko.lua.pos" ]]; then
+        pos="$(cat "$session/neko.lua.pos")"
+    else
+        pos="$(grep -aoE 'AV: [0-9]{2}:[0-9]{2}:[0-9]{2}' "$log" | tail -n 1)"
+        pos="${pos#AV: }"
+    fi
+    if [[ "$rc" == 0 && "$WAIT" == 1 ]]; then
+        save_history "${pos:-$progress}"
+    elif [[ "$rc" == 0 && -n "$pos" ]]; then
+        # Un reproductor separado no debe recuperar una entrada borrada o reemplazada.
+        save_history "$pos" resume
+    fi
+    rm -rf "$session"
+    return "$rc"
+}
+
+play_episode() {
+    local ep="$1" session stamp args=()
+    echo "Buscando vídeo del episodio $ep..."
+    if [[ "$RAW" == 1 ]]; then
+        server=Miruro
+        miruro_episode "$ep" || die "No se encontró el episodio $ep sin subtítulos en Miruro."
+    else
+        animeav1_episode "$ep"
+    fi
+    session="$(mktemp -d "$TMPROOT/ani-neko.player.XXXXXX")" || die "No se pudo preparar el reproductor."
+    prepare_player
+    stamp="$(date +%s)"
+    if [[ "$WAIT" == 1 ]]; then
+        run_player
+    else
+        save_history "$progress"
+        (trap '' HUP; run_player) </dev/null >/dev/null 2>&1 &
+        player_pid=$!
+    fi
 }
 
 # --- Flujo principal ---------------------------------------------------------
 
-# Pide el anime y el episodio. Deja $titulo_elegido, $slug, $ep_list y $capi.
-choose() {
-    local query results num choice last_cap
-
-    clear
-    echo -e "Fuente: ${GREEN}AnimeAV1${NC}"
-
-    if [[ -z "$arg1" ]] && [ "$CONTINUE" == 1 ]; then
-        query="$(last_anime)"
-        if [ -z "$query" ]; then
-            echo "Todavia no hay nada en el historial."
-            read -rp "Search anime: " query
-            clear
-        fi
-    elif [[ -z "$arg1" ]]; then
-        read -rp "Search anime: " query
-        clear
-    else
-        query="$arg1"
-    fi
-
-    results="$(search_anime "$query")"
-    if [ -z "$results" ]; then
-        echo -e "${RED}No results found!${NC}"
-        exit 1
-    fi
-
-    # Menú numerado (1 Death Note, 2 Death Note: Rewrite, ...) como ani-cli.
-    # Con -c, si la búsqueda es el título exacto de un anime del historial, se elige solo.
-    num=""
-    if [ "$CONTINUE" == 1 ]; then
-        num="$(printf '%s\n' "$results" | cut -f2 | grep -n -x -F -- "$query" | head -n 1 | cut -d: -f1)"
-    fi
-    if [ -z "$num" ]; then
-        choice="$(printf '%s\n' "$results" | cut -f2 | awk '{printf "%d %s\n", NR, $0}' \
-            | fzf --prompt="Select anime: " --reverse --cycle --height=~20 --border)"
-        [ -z "$choice" ] && exit 0
-        num="${choice%% *}"
-    fi
-    titulo_elegido="$(printf '%s\n' "$results" | sed -n "${num}p" | cut -f2)"
-    slug="$(printf '%s\n' "$results" | sed -n "${num}p" | cut -f1)"
-
-    clear
-    echo -e "Anime: ${GREEN}${titulo_elegido}${NC}"
-
-    ep_list="$(list_episodes "$slug")"
-    if [ -z "$ep_list" ]; then
-        echo -e "${RED}No se encontraron episodios para:${NC} $titulo_elegido"
-        exit 1
-    fi
-
-    last_cap="$(get_last_cap "$titulo_elegido")"
-    echo -e "Ultimo episodio visto: $last_cap"
-
-    MAL_ID="" MIRURO_ID="" PICKED=0
-    if [ -n "$RANGE" ]; then
-        capi="$(range_episodes | head -n 1)"
-        if [ -z "$capi" ]; then
-            echo -e "${RED}No hay episodios en el rango $RANGE${NC} (este anime tiene: $(printf '%s\n' "$ep_list" | head -n 1)-$(printf '%s\n' "$ep_list" | tail -n 1))."
-            exit 1
-        fi
-    elif [ "$CONTINUE" == 1 ] && [ -n "$last_cap" ]; then
-        capi="$last_cap"
-        progress="$(get_progress "$titulo_elegido")"
-        # Solo la primera vez: si luego vuelves con "Atras", eliges a mano.
-        CONTINUE=0
-    else
-        capi="$(printf '%s\n' "$ep_list" | fzf --prompt="Select episode: " --reverse --cycle --height=~30 --border)"
-        PICKED=1
-    fi
-    [ -z "$capi" ] && exit 0
-    clear
-}
-
-# Menú después de elegir episodio (si no se pidió nada con opciones).
-# "Ver" va primero: con Enter se ve como siempre. Descargar está en el menú de
-# después de ver el episodio.
-choose_action() {
-    local action
-    action="$(printf '%s\n' "Ver" "Ver sin subtítulos" \
-        | fzf --prompt="Episodio $capi > " --reverse --cycle --height=~6 --border)"
-    case "$action" in
-        "Ver") ;;
-        "Ver sin subtítulos") RAW=1 ;;
-        *) return 1 ;;
-    esac
-    return 0
-}
-
-# Reproduce episodios hasta que el usuario sale; con "Atras" vuelve a choose.
-watch_episodes() {
-    local ep="$1" resolved server op skip next spec
-    link="" referrer="" origin=""
-
-    # Con -r se pasa solo al siguiente episodio del rango y se para al final.
-    [ -n "$RANGE" ] && AUTO=1
-
-    while [ -n "$ep" ]; do
-        echo "Buscando enlace del episodio $ep..."
-        origin=""
-        if [ "$RAW" == 1 ]; then
-            if ! miruro_episode "$ep"; then
-                echo -e "${RED}No hay versión sin subtítulos del episodio $ep.${NC}"
-                exit 1
-            fi
-            server="Miruro"
-        else
-            resolved="$(resolve_episode "$slug" "$ep")"
-            if [ -z "$resolved" ]; then
-                echo -e "${RED}No hay version SUB (audio japones, subtitulos en espanol) para el episodio $ep.${NC}"
-                echo -e "${YELLOW}AnimeAV1 no tiene ese episodio en SUB o la web no responde.${NC}"
-                exit 1
-            fi
-            IFS=$'\t' read -r link referrer server <<< "$resolved"
-        fi
-
-        # Siempre que AniSkip tenga el episodio: marcas en la barra y Shift+T en mpv.
-        skip="$(skip_script "$ep")" || {
-            [ "$SKIP" == 1 ] && echo -e "${YELLOW}AniSkip no tiene los tiempos del opening de este episodio.${NC}"; }
-
-        clear
-        if [ "$RAW" == 1 ]; then
-            echo "Capitulo: $ep  (${server}, sin subtítulos)"
-        else
-            echo "Capitulo: $ep  (${server})"
-        fi
-        play "$link" "$referrer" "$server" "$titulo_elegido-$ep" "$origin" "$skip"
-        save_history "$titulo_elegido" "$ep" "$pos"
-
-        # Modo automático: si el episodio llegó al final, sigue con el próximo.
-        if [ "$AUTO" == 1 ] && [[ "$END_REASON" == *"End of file"* ]]; then
-            if [ -n "$RANGE" ]; then
-                next="$(range_episodes | sed -n "/^${ep}$/{n;p;}")"
-                if [ -z "$next" ]; then
-                    echo -e "${GREEN}Fin del rango $RANGE.${NC}"
-                    exit 0
-                fi
-            else
-                next="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{n;p;}")"
-            fi
-            if [ -n "$next" ]; then
-                progress="00:00:00"
-                ep="$next"
-                continue
-            fi
-            echo -e "${GREEN}Era el último episodio disponible.${NC}"
-        fi
-
-        # La lista se ve de abajo arriba: Ajustes queda justo encima de Atras.
-        # Se baja igual que se está viendo (con o sin subtítulos).
-        while :; do
-            op="$(printf '%s\n' Atras Ajustes Descargar Retroceder Siguiente \
-                | fzf --prompt="Selecciona una opción: " --height=9 --border --info=inline --margin=1,1,0,0)"
-            if [ "$op" == Ajustes ]; then
-                settings_menu
-                continue
-            fi
-            [ "$op" != Descargar ] && break
-            spec="$(ask_episodes "$ep")" || continue
-            check_dependencies ffmpeg ffprobe
-            download_episodes "$spec"
-        done
-        case "$op" in
-            Siguiente)  progress="00:00:00"; ep="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{n;p;}")" ;;
-            Retroceder) progress="00:00:00"; ep="$(printf '%s\n' "$ep_list" | sed -n "/^${ep}$/{g;1!p;};h")" ;;
-            Atras)      return ;;
-            *)          exit 0 ;;
-        esac
-    done
-    exit 0
-}
-
-SHOW_HISTORY=0
-CLEAR_HISTORY=0
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -h|--help)      show_help; exit 0 ;;
-        -v|--version)   show_version; exit 0 ;;
-        -c|--continue)  CONTINUE=1 ;;
-        -d|--descargar) DOWNLOAD=1 ;;
-        -s|--sin-subs)  RAW=1 ;;
-        -k|--saltar)    SKIP=1 ;;
-        -a|--auto)      AUTO=1 ;;
-        -l|--historial) SHOW_HISTORY=1 ;;
-        -D|--borrar-historial) CLEAR_HISTORY=1 ;;
-        -r|--rango)
-            RANGE="$2"; shift
-            if ! [[ "$RANGE" =~ $RANGE_RE ]]; then
-                echo -e "${RED}Rango no válido:${NC} '$RANGE'. Ejemplos: -r 5, -r 1-12, -r \"1-2 4-5\""
-                exit 1
-            fi
-            ;;
-        -o|--carpeta)
-            OUT_DIR="$2"; shift
-            [ -z "$OUT_DIR" ] && { echo -e "${RED}Falta la carpeta después de -o${NC}"; exit 1; }
-            ;;
-        -*)
-            echo -e "${RED}Opción desconocida:${NC} $1  (ani-neko --help)"
-            exit 1
-            ;;
-        *)              break ;;
-    esac
-    shift
-done
-arg1="$*"
+MODE=search DOWNLOAD=0 RAW=0 QUERY="" INDEX="" RANGE="" PART_FILE="" player_pid=""
+SKIP="${ANI_NEKO_SKIP_INTRO:-0}" WAIT="${ANI_NEKO_NO_DETACH:-0}" EXIT_AFTER="${ANI_NEKO_EXIT_AFTER_PLAY:-0}"
+PLAYER="${ANI_NEKO_PLAYER:-}" QUALITY="${ANI_NEKO_QUALITY:-}"
+read -r -a player_flags <<< "${ANI_NEKO_PLAYER_FLAGS:-}"
+read -r -a menu_flags <<< "${ANI_NEKO_MENU_FLAGS:-}"
+parse_options "$@"
 
 ENV="$(detect_env)"
-init_history
-load_settings
+PYTHON=python3
+if [[ "$ENV" == windows ]]; then
+    "$PYTHON" -c '' >/dev/null 2>&1 || PYTHON=python
+fi
+if [[ "$MODE" == update ]]; then need curl "$PYTHON"; update_script; exit 0; fi
+if [[ "$MODE" == search || "$MODE" == countdown ]]; then
+    while [[ -z "$QUERY" ]]; do
+        printf 'Buscar anime: ' >&2
+        read -r QUERY || exit 1
+    done
+    if [[ "$MODE" == countdown ]]; then need curl jq; countdown; exit 0; fi
+fi
 
-if [ "$SHOW_HISTORY" == 1 ] || [ "$CLEAR_HISTORY" == 1 ]; then
-    check_dependencies jq
-    [ "$SHOW_HISTORY" == 1 ] && show_history
-    [ "$CLEAR_HISTORY" == 1 ] && clear_history
+HISTORY_DIR="${ANI_NEKO_HIST_DIR:-$HOME/ani-es}"
+HISTORY_FILE="$HISTORY_DIR/history.json"
+need jq
+mkdir -p "$HISTORY_DIR" || die "No se pudo abrir la carpeta del historial."
+if [[ "$MODE" == delete || ! -e "$HISTORY_FILE" ]]; then
+    echo '{}' > "$HISTORY_FILE" || die "No se pudo escribir el historial."
+    if [[ "$MODE" == delete ]]; then echo "Historial borrado."; exit 0; fi
+fi
+jq -se 'length == 1 and (.[0] | type == "object")' < "$HISTORY_FILE" >/dev/null ||
+    die "Historial dañado. Se conserva $HISTORY_FILE."
+if [[ "$MODE" == list ]]; then
+    rows="$(history_rows)"
+    echo "${rows:-El historial está vacío.}"
     exit 0
 fi
 
-WORKDIR="$(mktemp -d)"
-trap 'rm -rf "$WORKDIR"; [ -n "$PART_FILE" ] && rm -f "$PART_FILE"' EXIT
-
-check_dependencies curl fzf grep sed "$PYTHON" jq
-[ "$DOWNLOAD" == 1 ] && check_dependencies ffmpeg ffprobe
-case "$ENV" in
-    macos)
-        if ! macos_player >/dev/null; then
-            echo -e "${RED}No se encontro reproductor.${NC} Instala IINA: ${GREEN}brew install --cask iina${NC}"
-            exit 1
-        fi
-        ;;
-    linux) check_dependencies mpv ;;
-    wsl|windows) command -v mpv.exe >/dev/null 2>&1 || check_dependencies mpv ;;
-esac
-check_update
-
-# Sin -d, -s, -a ni -r, al elegir episodio sale el menú de acciones.
-ASK_ACTION=0
-[ "$DOWNLOAD$RAW$AUTO" == "000" ] && [ -z "$RANGE" ] && ASK_ACTION=1
-CLI_SKIP="$SKIP"
+need curl fzf grep sed awk "$PYTHON"
+TMPROOT="${ANI_NEKO_TMP_DIR:-${TMPDIR:-/tmp}}"
+mkdir -p "$TMPROOT" || die "No se pudo crear $TMPROOT."
+WORKDIR="$(mktemp -d "$TMPROOT/ani-neko.XXXXXX")" || die "No se pudo crear la carpeta temporal."
+trap 'rm -rf "$WORKDIR"; if [[ -n "$PART_FILE" ]]; then rm -f "$PART_FILE"; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 1' HUP TERM
+progress="00:00:00"
+choose_anime
+queue="$(episodes "$RANGE")" || exit 0
+[[ -n "$queue" ]] || die "No existe el episodio o intervalo $RANGE en esta temporada."
+if [[ "$DOWNLOAD" == 1 ]]; then download_episodes "$queue"; exit $?; fi
+select_player
+if [[ "$KIND" == android || "$KIND" == vlc ]]; then
+    [[ "$SKIP" == 1 ]] && echo "El salto automático requiere mpv o IINA." >&2
+fi
 
 while :; do
-    choose
-    if [ "$ASK_ACTION" == 1 ] && [ "$PICKED" == 1 ]; then
-        DOWNLOAD=0 RAW=0 AUTO=0 SKIP="$CLI_SKIP" RANGE=""
-        choose_action || continue
-    fi
-    if [ "$DOWNLOAD" == 1 ]; then
-        download_episodes
-        exit 0
-    fi
-    watch_episodes "$capi"
+    for ep in $queue; do
+        if [[ -n "$player_pid" ]]; then wait "$player_pid" || echo "El reproductor terminó con un error (código $?)." >&2; fi
+        play_episode "$ep" || exit $?
+        progress="00:00:00"
+    done
+    [[ "$EXIT_AFTER" == 1 ]] && exit 0
+    next_action || exit 0
 done

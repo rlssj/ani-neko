@@ -810,9 +810,13 @@ history_query() {
 save_history() {
     local tmp
     tmp="$(mktemp "$HISTORY_DIR/.history.XXXXXX")" || return 1
-    if jq -e --arg anime "$titulo_elegido" --arg cap "$ep" --arg pos "$1" --argjson stamp "$stamp" --arg mode "$2" '
-        if $mode == "resume" and (.[$anime].updated != $stamp or .[$anime].last_cap != ($cap|tonumber))
-        then . else .[$anime] |= (. + {last_cap:($cap|tonumber), progress:$pos, updated:$stamp}) end
+    # resume/restore solo tocan la entrada si sigue siendo la que marcó este episodio.
+    if jq -e --arg anime "$titulo_elegido" --arg cap "$ep" --arg pos "$1" --argjson stamp "$stamp" --arg mode "$2" \
+        --argjson prev "${prev_entry:-null}" '
+        if ($mode == "resume" or $mode == "restore")
+           and (.[$anime].updated != $stamp or .[$anime].last_cap != ($cap|tonumber)) then .
+        elif $mode == "restore" then (if $prev == null then del(.[$anime]) else .[$anime] = $prev end)
+        else .[$anime] |= (. + {last_cap:($cap|tonumber), progress:$pos, updated:$stamp}) end
     ' < "$HISTORY_FILE" > "$tmp" && mv -f "$tmp" "$HISTORY_FILE"; then
         return 0
     fi
@@ -1040,6 +1044,9 @@ run_player() {
     elif [[ "$rc" == 0 && -n "$pos" ]]; then
         # Un reproductor separado no debe recuperar una entrada borrada o reemplazada.
         save_history "$pos" resume
+    elif [[ "$rc" != 0 && "$WAIT" != 1 ]]; then
+        # Si el reproductor falla, se vuelve al progreso que había antes de abrirlo.
+        save_history "" restore
     fi
     rm -rf "$session"
     return "$rc"
@@ -1060,6 +1067,7 @@ play_episode() {
     if [[ "$WAIT" == 1 ]]; then
         run_player
     else
+        prev_entry="$(history_query -c --arg t "$titulo_elegido" '.[$t] // null')"
         save_history "$progress"
         (trap '' HUP; run_player) </dev/null >/dev/null 2>&1 &
         player_pid=$!
@@ -1068,7 +1076,7 @@ play_episode() {
 
 # --- Flujo principal ---------------------------------------------------------
 
-MODE=search DOWNLOAD=0 RAW=0 QUERY="" INDEX="" RANGE="" PART_FILE="" player_pid=""
+MODE=search DOWNLOAD=0 RAW=0 QUERY="" INDEX="" RANGE="" PART_FILE="" player_pid="" prev_entry=null
 SKIP="${ANI_NEKO_SKIP_INTRO:-0}" WAIT="${ANI_NEKO_NO_DETACH:-0}" EXIT_AFTER="${ANI_NEKO_EXIT_AFTER_PLAY:-0}"
 PLAYER="${ANI_NEKO_PLAYER:-}" QUALITY="${ANI_NEKO_QUALITY:-}"
 read -r -a player_flags <<< "${ANI_NEKO_PLAYER_FLAGS:-}"

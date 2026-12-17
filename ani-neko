@@ -531,7 +531,9 @@ animeav1_episode() {
             for field in "${fields[@]}"; do headers+=(-H "$field"); done
         fi
         list="$(curl -sL -A "$UA" --max-time 10 -e "$referrer" "${headers[@]}" "$link")"
-        [[ "$list" == *'#EXT-X-STREAM-INF'* ]] && playlist="$(variants "$link" <<< "$list")"
+        if [[ "$list" == *'#EXT-X-STREAM-INF'* ]]; then
+            playlist="$(variants "$link" <<< "$list")" || die "El episodio $1 de AnimeAV1 no tiene audio japonés."
+        fi
     fi
     choose_quality
 }
@@ -715,16 +717,28 @@ run_ffmpeg() {
     return "${PIPESTATUS[0]}"
 }
 
-# Solo se admite un desfase de 100 ms al juntar las pistas.
+# Vídeo y audio tienen que llegar, cada uno por su lado, hasta la duración de la
+# lista HLS (con 2 s de margen). Sin duración esperada no se da por buena.
 valid_download() {
     local info
-    [[ -s "$1" ]] || return 1
-    info="$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type:format=duration \
+    [[ -s "$1" && "${2:-0}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+    info="$(ffprobe -v error -show_entries stream=codec_type,duration:stream_tags=DURATION \
         -of json "$(native_path "$1" ffprobe)" 2>/dev/null)" || return 1
-    jq -e --argjson expected "${2:-0}" '
-        (.format.duration | tonumber) as $d
-        | .streams[0].codec_type == "audio" and ($d | isfinite) and $d > 0 and $d + 0.1 >= $expected
+    jq -e --argjson expected "$2" '
+        def secs: if (.duration // "N/A") != "N/A" then .duration | tonumber
+            else .tags.DURATION // "" | split(":") | if length == 3 then (.[0] | tonumber) * 3600
+                + (.[1] | tonumber) * 60 + (.[2] | tonumber) else -1 end end;
+        def full(t): [.streams[] | select(.codec_type == t) | secs] | first // -1
+            | isfinite and . > 0 and . + 2 >= $expected;
+        $expected > 0 and full("video") and full("audio")
     ' <<< "$info" >/dev/null 2>&1
+}
+
+# Índice de la pista de audio japonesa (o sin idioma) dentro del vídeo.
+muxed_audio() {
+    ffprobe -v error "$@" -select_streams a -show_entries stream_tags=language -of json 2>/dev/null |
+        jq -er '[.streams[] | .tags.language // "" | ascii_downcase | sub("-.*"; "")]
+            | (map(test("^(ja|jpn|jp)$")) | index(true)) // (map(. == "" or . == "und") | index(true)) // empty'
 }
 
 # Intentar primero los segmentos en paralelo y, si fallan, la lista remota.
@@ -765,7 +779,9 @@ ffmpeg_download() {
         if [ -n "$src_a" ]; then
             args+=("${input[@]}" -i "$src_a"); maps+=(-map 1:a:0); n=2
         else
-            maps+=(-map 0:a:0)
+            n="$(muxed_audio "${input[@]}" -i "$src_v")" || continue
+            maps+=(-map "0:a:$n")
+            n=1
         fi
         if [ -n "$subs" ]; then
             args+=(-i "$(native_path "$subs" ffmpeg)")
@@ -865,14 +881,31 @@ PY
     return 1
 }
 
+# Bloqueo con mkdir (atómico también en Git Bash). Si otro proceso lo dejó
+# colgado más de 5 s, se toma igualmente.
+lock_history() {
+    local i
+    for i in {1..50}; do
+        mkdir "$HISTORY_DIR/.lock" 2>/dev/null && return 0
+        sleep 0.1
+    done
+    rm -rf "$HISTORY_DIR/.lock"
+    mkdir "$HISTORY_DIR/.lock" 2>/dev/null
+}
+
+unlock_history() {
+    rmdir "$HISTORY_DIR/.lock" 2>/dev/null
+}
+
 history_query() {
     jq -r "$@" < "$HISTORY_FILE" | tr -d '\r'
 }
 
 # Escribir en el mismo directorio y sustituir solo si jq produjo JSON válido.
 save_history() {
-    local tmp
-    tmp="$(mktemp "$HISTORY_DIR/.history.XXXXXX")" || return 1
+    local tmp rc=1
+    lock_history
+    tmp="$(mktemp "$HISTORY_DIR/.history.XXXXXX")" || { unlock_history; return 1; }
     # resume/restore solo tocan la entrada si sigue siendo la que marcó este episodio.
     if jq --arg anime "$titulo_elegido" --arg cap "$ep" --arg pos "$1" --argjson stamp "$stamp" --arg mode "$2" \
         --argjson prev "${prev_entry:-null}" --arg start "$progress" '
@@ -881,12 +914,12 @@ save_history() {
         elif $mode == "restore" then (if $prev == null then del(.[$anime]) else .[$anime] = $prev end)
         else .[$anime] = ($playing + {progress:$pos}) end
     ' < "$HISTORY_FILE" > "$tmp"; then
-        if [[ ! -s "$tmp" ]]; then rm -f "$tmp"; return 0; fi
-        mv -f "$tmp" "$HISTORY_FILE" && return 0
+        if [[ ! -s "$tmp" ]]; then rc=0; else mv -f "$tmp" "$HISTORY_FILE" && rc=0; fi
     fi
     rm -f "$tmp"
-    echo "No se pudo guardar el historial." >&2
-    return 1
+    unlock_history
+    [[ "$rc" == 0 ]] || echo "No se pudo guardar el historial." >&2
+    return "$rc"
 }
 
 history_rows() {
@@ -1164,18 +1197,21 @@ OLD_DB="$HISTORY_DIR/history.db"
 DB_IMPORTED="$HISTORY_DIR/.history.db.imported"
 need jq
 mkdir -p "$HISTORY_DIR" || die "No se pudo abrir la carpeta del historial."
+lock_history
 if [[ "$MODE" == delete || ! -e "$HISTORY_FILE" ]]; then
-    echo '{}' > "$HISTORY_FILE" || die "No se pudo escribir el historial."
+    echo '{}' > "$HISTORY_FILE" || { unlock_history; die "No se pudo escribir el historial."; }
     if [[ "$MODE" == delete ]]; then
-        [[ ! -f "$OLD_DB" ]] || touch "$DB_IMPORTED" || die "No se pudo marcar el historial antiguo como borrado."
+        [[ ! -f "$OLD_DB" ]] || touch "$DB_IMPORTED" || { unlock_history; die "No se pudo marcar el historial antiguo como borrado."; }
+        unlock_history
         echo "Historial borrado."
         exit 0
     fi
 fi
-valid_history "$HISTORY_FILE" || die "Historial dañado. Se conserva $HISTORY_FILE."
+valid_history "$HISTORY_FILE" || { unlock_history; die "Historial dañado. Se conserva $HISTORY_FILE."; }
 if [[ -f "$OLD_DB" && ! -e "$DB_IMPORTED" ]]; then
     import_history || echo "No se pudo importar $OLD_DB con sqlite3. Se conserva la base original." >&2
 fi
+unlock_history
 if [[ "$MODE" == list ]]; then
     rows="$(history_rows)"
     echo "${rows:-El historial está vacío.}"

@@ -451,11 +451,17 @@ for line in sys.stdin:
         fields = {k: v.strip(chr(34)) for k, v in fields.items()}
         if line.startswith("#EXT-X-STREAM-INF:"):
             pending = fields
-        elif fields.get("TYPE") == "AUDIO" and "URI" in fields:
+        elif fields.get("TYPE") == "AUDIO":
             group = fields.get("GROUP-ID")
-            rank = 2 if fields.get("LANGUAGE", "").startswith("ja") else int(fields.get("DEFAULT") == "YES")
-            if rank > audio.get(group, (-1, ""))[0]:
-                audio[group] = rank, urljoin(base, fields["URI"])
+            lang = fields.get("LANGUAGE", "").lower().split("-")[0]
+            # Un grupo solo en otro idioma no equivale a audio integrado sin etiqueta.
+            audio.setdefault(group, (-1, None))
+            if lang not in ("ja", "jpn", "jp", "", "und"):
+                continue
+            rank = 0 if lang in ("", "und") else 2
+            rank += int(fields.get("DEFAULT") == "YES")
+            if rank > audio[group][0]:
+                audio[group] = rank, urljoin(base, fields["URI"]) if fields.get("URI") else ""
     elif pending is not None and line and not line.startswith("#"):
         h = pending.get("RESOLUTION", "").split("x")[-1]
         if h.isdigit():
@@ -464,12 +470,17 @@ for line in sys.stdin:
 seen = set()
 for h, video, group in sorted(streams, key=lambda s: -s[0]):
     sound = audio.get(group, (0, ""))[1]
-    if group is None and len(audio) == 1:
-        sound = next(iter(audio.values()))[1]
+    if group is None and audio:
+        sound = max(audio.values(), key=lambda a: a[0])[1]
+    if sound is None:
+        continue
     if h not in seen and all(not u or u.startswith(("https://", "http://")) for u in (video, sound)):
         print(h, video, sound, sep="\t")
         seen.add(h)
+if not seen and any(sound is None for _, sound in audio.values()):
+    sys.exit(1)
 ' "$1" | tr -d '\r'
+    return "${PIPESTATUS[0]}"
 }
 
 choose_quality() {
@@ -502,7 +513,7 @@ miruro_episode() {
         list="$(miruro_fetch -H "Referer: $ref" ${org:+-H "Origin: $org"} "$url" | tr -d '\r')"
         [[ "$list" == '#EXTM3U'* ]] || continue
         link="$url" referrer="$ref" origin="$org" sub_url="$sub"
-        playlist="$(variants "$link" <<< "$list")"
+        playlist="$(variants "$link" <<< "$list")" || continue
         choose_quality
         return 0
     done <<< "$(miruro_sources "$1" | tr '\t' '\034')"
@@ -611,7 +622,7 @@ status_line() {
 
 # Suma de las duraciones (#EXTINF) de una lista HLS, en segundos.
 extinf_sum() {
-    tr -d '\r' | awk -F'[:,]' '/^#EXTINF/ { t += $2 } END { if (t > 0) printf "%d", t }'
+    tr -d '\r' | LC_ALL=C awk -F'[:,]' '/^#EXTINF/ { t += $2 } END { if (t > 0) printf "%.6f", t }'
 }
 
 # hls_parallel carpeta texto lista_video [lista_audio]
@@ -619,21 +630,23 @@ extinf_sum() {
 # y deja en la carpeta p1.m3u8 (y p2.m3u8) apuntando a los archivos locales.
 # Usa $DL_UA y $DL_H (cabeceras). Falla si curl es antiguo o falta algún trozo.
 hls_parallel() {
-    local dir="$1" label="$2" i=0 src list total missing base pass code
+    local dir="$1" label="$2" i=0 src list total missing base pass rc code file
     shift 2
     curl --help all 2>/dev/null | grep -q -- '--parallel-max' || return 1
     mkdir -p "$dir" && : > "$dir/todo.cfg" || return 1
     for src in "$@"; do
         i=$((i + 1))
         [ -z "$src" ] && continue
-        list="$(curl -s -L -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$src" | tr -d '\r')"
+        list="$(curl -fsL -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$src")" || return 1
+        list="${list//$'\r'/}"
         printf '%s\n' "$list" | grep -q '^#EXTM3U' || return 1
         # Por rangos de bytes: mejor que lo haga ffmpeg.
         printf '%s\n' "$list" | grep -q '^#EXT-X-STREAM-INF\|^#EXT-X-BYTERANGE' && return 1
         printf '%s\n' "$list" | awk -v base="$src" -v name="p$i" -v cfg="$dir/todo.cfg" '
+            BEGIN { match(base, /^https?:\/\/[^\/]+/); origin = substr(base, 1, RLENGTH) }
             function abs(u,  b) {
                 if (u ~ /^https?:\/\//) return u
-                if (u ~ /^\//) { match(base, /^https?:\/\/[^\/]+/); return substr(base, 1, RLENGTH) u }
+                if (u ~ /^\//) return origin u
                 b = base; sub(/[?].*$/, "", b); sub(/[^\/]*$/, "", b); return b u
             }
             function get(u, f) { if (u ~ /["\\]/) exit 1; printf "url = \"%s\"\noutput = \"%s\"\n", u, f >> cfg; return f }
@@ -657,19 +670,24 @@ hls_parallel() {
         [ "$pass" == 1 ] || sleep $((pass * 2))
         missing="$(grep -c '^output' "$dir/todo.cfg")"
         base=$((total - missing))
+        # Un corte puede dejar un archivo parcial incluso con HTTP 200.
+        : > "$dir/ok" || return 1
         ( cd "$dir" && curl -s -L -f --retry 3 --http1.1 --parallel --parallel-max 16 \
-            -A "$DL_UA" "${DL_H[@]}" -w '%{http_code}\n' -K todo.cfg ) \
-            | while read -r code; do
-                [[ "$code" == 2* ]] || continue
+            --max-time 60 --speed-limit 1024 --speed-time 15 -A "$DL_UA" "${DL_H[@]}" \
+            -w '%{exitcode} %{http_code} %{filename_effective}\n' -K todo.cfg ) \
+            | while read -r rc code file; do
+                file="${file%$'\r'}"
+                [[ "$rc" == 0 && "$code" == 2?? && -s "$dir/$file" ]] || continue
+                printf '%s\n' "$file" >> "$dir/ok"
                 base=$((base + 1))
                 status_line "$label... $((base * 100 / total))%"
             done
-        awk -v dir="$dir" '
+        awk '
+            FILENAME == ARGV[1] { ok["output = \"" $0 "\""] = 1; next }
             /^url/ { u = $0; next }
-            /^output/ { f = $0; sub(/^output = "/, "", f); sub(/"$/, "", f)
-                if ((getline line < (dir "/" f)) <= 0) print u "\n" $0; close(dir "/" f) }
-        ' "$dir/todo.cfg" > "$dir/falta.cfg"
-        mv -f "$dir/falta.cfg" "$dir/todo.cfg"
+            /^output/ && !($0 in ok) { print u "\n" $0 }
+        ' "$dir/ok" "$dir/todo.cfg" > "$dir/falta.cfg" || return 1
+        mv -f "$dir/falta.cfg" "$dir/todo.cfg" || return 1
         [ -s "$dir/todo.cfg" ] || return 0
     done
     return 1
@@ -697,10 +715,22 @@ run_ffmpeg() {
     return "${PIPESTATUS[0]}"
 }
 
+# Solo se admite un desfase de 100 ms al juntar las pistas.
+valid_download() {
+    local info
+    [[ -s "$1" ]] || return 1
+    info="$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type:format=duration \
+        -of json "$(native_path "$1" ffprobe)" 2>/dev/null)" || return 1
+    jq -e --argjson expected "${2:-0}" '
+        (.format.duration | tonumber) as $d
+        | .streams[0].codec_type == "audio" and ($d | isfinite) and $d > 0 and $d + 0.1 >= $expected
+    ' <<< "$info" >/dev/null 2>&1
+}
+
 # Intentar primero los segmentos en paralelo y, si fallan, la lista remota.
 ffmpeg_download() {
     local out="$1" video="$2" audio="$3" subs="$4" label="$5"
-    local ff_h tmp n try src_v src_a expected got show hls="$WORKDIR/hls" input=() args=() maps=()
+    local ff_h tmp n try src_v src_a expected="" list show hls="$WORKDIR/hls" input=() args=() maps=()
     local DL_UA="$CHROME_UA" DL_H=(-H "Referer: $referrer")
     ff_h="Referer: $referrer"$'\r\n'
     if [[ -n "$origin" ]]; then
@@ -711,7 +741,7 @@ ffmpeg_download() {
     PART_FILE="$tmp"
     for try in 1 2; do
         rm -rf "$hls"
-        src_v="$video" src_a="$audio" expected="" show="$label"
+        src_v="$video" src_a="$audio" show="$label"
         input=(-user_agent "$DL_UA" -headers "$ff_h")
         if [ "$try" == 1 ] && hls_parallel "$hls" "$label" "$video" "$audio"; then
             status_line "$label... 100%, guardando"
@@ -721,8 +751,9 @@ ffmpeg_download() {
             expected="$(extinf_sum < "$hls/p1.m3u8")"
             input=()
             show=""
-        else
-            expected="$(curl -s -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$video" | extinf_sum)"
+        elif [[ -z "$expected" ]]; then
+            list="$(curl -fsL -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$video")" || continue
+            expected="$(extinf_sum <<< "$list")"
         fi
         # Trozos con extensiones falsas (.html, .jpeg...).
         input+=(-allowed_extensions ALL)
@@ -734,7 +765,7 @@ ffmpeg_download() {
         if [ -n "$src_a" ]; then
             args+=("${input[@]}" -i "$src_a"); maps+=(-map 1:a:0); n=2
         else
-            maps+=(-map '0:a:0?')
+            maps+=(-map 0:a:0)
         fi
         if [ -n "$subs" ]; then
             args+=(-i "$(native_path "$subs" ffmpeg)")
@@ -745,16 +776,13 @@ ffmpeg_download() {
         maps+=(-metadata:s:a:0 language=jpn)
 
         # Con los trozos ya en local no hay progreso que enseñar: solo se juntan.
-        run_ffmpeg "$show" "$expected" "${args[@]}" "${maps[@]}" -c:v copy -c:a copy "$(native_path "$tmp" ffmpeg)" && {
-            got="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$(native_path "$tmp" ffprobe)" 2>/dev/null | tr -d '\r')"
-            # Comprueba que no se ha cortado (duración frente a la suma de los trozos).
-            if [[ -s "$tmp" && -n "$got" ]] && { [ -z "$expected" ] || awk -v g="${got:-0}" -v e="$expected" 'BEGIN { exit !(g >= e * 0.97) }'; }; then
-                mv -f "$tmp" "$out" || return 1
-                rm -rf "$hls"
-                PART_FILE=""
-                return 0
-            fi
-        }
+        if run_ffmpeg "$show" "${expected%.*}" "${args[@]}" "${maps[@]}" -c:v copy -c:a copy "$(native_path "$tmp" ffmpeg)" &&
+            valid_download "$tmp" "$expected"; then
+            mv -f "$tmp" "$out" || return 1
+            rm -rf "$hls"
+            PART_FILE=""
+            return 0
+        fi
     done
     rm -f "$tmp"
     rm -rf "$hls"
@@ -802,6 +830,41 @@ download_episodes() {
 
 # --- Historial y menús -------------------------------------------------------
 
+valid_history() {
+    jq -se 'length == 1 and (.[0] | type == "object")' < "$1" >/dev/null
+}
+
+# Importar una sola vez: la base antigua se conserva incluso después de -D.
+import_history() {
+    local tmp
+    tmp="$(mktemp "$HISTORY_DIR/.history.XXXXXX")" || return 1
+    if "$PYTHON" - "$OLD_DB" "$HISTORY_FILE" > "$tmp" 2>/dev/null <<'PY'
+import json, re, sqlite3, sys
+from pathlib import Path
+
+db = Path(sys.argv[1]).resolve()
+updated = int(db.stat().st_mtime)
+with open(sys.argv[2], encoding="utf-8") as f:
+    history = json.load(f)
+with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
+    for title, cap, pos in conn.execute("SELECT anime,last_cap,progress FROM animes"):
+        if not title or title in history:
+            continue
+        cap = str(cap)
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", cap):
+            cap = "0"
+        if not re.fullmatch(r"[0-9]{2}:[0-5][0-9]:[0-5][0-9]", str(pos)):
+            pos = "00:00:00"
+        history[title] = dict(last_cap=float(cap) if "." in cap else int(cap), progress=pos, updated=updated)
+json.dump(history, sys.stdout, allow_nan=False)
+PY
+    then
+        valid_history "$tmp" && mv -f "$tmp" "$HISTORY_FILE" && touch "$DB_IMPORTED" && return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
 history_query() {
     jq -r "$@" < "$HISTORY_FILE" | tr -d '\r'
 }
@@ -811,14 +874,15 @@ save_history() {
     local tmp
     tmp="$(mktemp "$HISTORY_DIR/.history.XXXXXX")" || return 1
     # resume/restore solo tocan la entrada si sigue siendo la que marcó este episodio.
-    if jq -e --arg anime "$titulo_elegido" --arg cap "$ep" --arg pos "$1" --argjson stamp "$stamp" --arg mode "$2" \
-        --argjson prev "${prev_entry:-null}" '
-        if ($mode == "resume" or $mode == "restore")
-           and (.[$anime].updated != $stamp or .[$anime].last_cap != ($cap|tonumber)) then .
+    if jq --arg anime "$titulo_elegido" --arg cap "$ep" --arg pos "$1" --argjson stamp "$stamp" --arg mode "$2" \
+        --argjson prev "${prev_entry:-null}" --arg start "$progress" '
+        ($prev + {last_cap:($cap|tonumber), progress:$start, updated:$stamp}) as $playing
+        | if .[$anime] != (if $mode == "" then $prev else $playing end) then empty
         elif $mode == "restore" then (if $prev == null then del(.[$anime]) else .[$anime] = $prev end)
-        else .[$anime] |= (. + {last_cap:($cap|tonumber), progress:$pos, updated:$stamp}) end
-    ' < "$HISTORY_FILE" > "$tmp" && mv -f "$tmp" "$HISTORY_FILE"; then
-        return 0
+        else .[$anime] = ($playing + {progress:$pos}) end
+    ' < "$HISTORY_FILE" > "$tmp"; then
+        if [[ ! -s "$tmp" ]]; then rm -f "$tmp"; return 0; fi
+        mv -f "$tmp" "$HISTORY_FILE" && return 0
     fi
     rm -f "$tmp"
     echo "No se pudo guardar el historial." >&2
@@ -1039,12 +1103,9 @@ run_player() {
         pos="$(grep -aoE 'AV: [0-9]{2}:[0-9]{2}:[0-9]{2}' "$log" | tail -n 1)"
         pos="${pos#AV: }"
     fi
-    if [[ "$rc" == 0 && "$WAIT" == 1 ]]; then
-        save_history "${pos:-$progress}"
-    elif [[ "$rc" == 0 && -n "$pos" ]]; then
-        # Un reproductor separado no debe recuperar una entrada borrada o reemplazada.
+    if [[ "$rc" == 0 && -n "$pos" ]]; then
         save_history "$pos" resume
-    elif [[ "$rc" != 0 && "$WAIT" != 1 ]]; then
+    elif [[ "$rc" != 0 ]]; then
         # Si el reproductor falla, se vuelve al progreso que había antes de abrirlo.
         save_history "" restore
     fi
@@ -1053,7 +1114,7 @@ run_player() {
 }
 
 play_episode() {
-    local ep="$1" session stamp args=()
+    local ep="$1" session stamp prev_entry args=()
     echo "Buscando vídeo del episodio $ep..."
     if [[ "$RAW" == 1 ]]; then
         server=Miruro
@@ -1064,11 +1125,11 @@ play_episode() {
     session="$(mktemp -d "$TMPROOT/ani-neko.player.XXXXXX")" || die "No se pudo preparar el reproductor."
     prepare_player
     stamp="$(date +%s)"
+    prev_entry="$(history_query -c --arg t "$titulo_elegido" '.[$t] // null')"
+    save_history "$progress"
     if [[ "$WAIT" == 1 ]]; then
         run_player
     else
-        prev_entry="$(history_query -c --arg t "$titulo_elegido" '.[$t] // null')"
-        save_history "$progress"
         (trap '' HUP; run_player) </dev/null >/dev/null 2>&1 &
         player_pid=$!
     fi
@@ -1076,7 +1137,7 @@ play_episode() {
 
 # --- Flujo principal ---------------------------------------------------------
 
-MODE=search DOWNLOAD=0 RAW=0 QUERY="" INDEX="" RANGE="" PART_FILE="" player_pid="" prev_entry=null
+MODE=search DOWNLOAD=0 RAW=0 QUERY="" INDEX="" RANGE="" PART_FILE="" player_pid=""
 SKIP="${ANI_NEKO_SKIP_INTRO:-0}" WAIT="${ANI_NEKO_NO_DETACH:-0}" EXIT_AFTER="${ANI_NEKO_EXIT_AFTER_PLAY:-0}"
 PLAYER="${ANI_NEKO_PLAYER:-}" QUALITY="${ANI_NEKO_QUALITY:-}"
 read -r -a player_flags <<< "${ANI_NEKO_PLAYER_FLAGS:-}"
@@ -1099,14 +1160,22 @@ fi
 
 HISTORY_DIR="${ANI_NEKO_HIST_DIR:-$HOME/ani-es}"
 HISTORY_FILE="$HISTORY_DIR/history.json"
+OLD_DB="$HISTORY_DIR/history.db"
+DB_IMPORTED="$HISTORY_DIR/.history.db.imported"
 need jq
 mkdir -p "$HISTORY_DIR" || die "No se pudo abrir la carpeta del historial."
 if [[ "$MODE" == delete || ! -e "$HISTORY_FILE" ]]; then
     echo '{}' > "$HISTORY_FILE" || die "No se pudo escribir el historial."
-    if [[ "$MODE" == delete ]]; then echo "Historial borrado."; exit 0; fi
+    if [[ "$MODE" == delete ]]; then
+        [[ ! -f "$OLD_DB" ]] || touch "$DB_IMPORTED" || die "No se pudo marcar el historial antiguo como borrado."
+        echo "Historial borrado."
+        exit 0
+    fi
 fi
-jq -se 'length == 1 and (.[0] | type == "object")' < "$HISTORY_FILE" >/dev/null ||
-    die "Historial dañado. Se conserva $HISTORY_FILE."
+valid_history "$HISTORY_FILE" || die "Historial dañado. Se conserva $HISTORY_FILE."
+if [[ -f "$OLD_DB" && ! -e "$DB_IMPORTED" ]]; then
+    import_history || echo "No se pudo importar $OLD_DB con sqlite3. Se conserva la base original." >&2
+fi
 if [[ "$MODE" == list ]]; then
     rows="$(history_rows)"
     echo "${rows:-El historial está vacío.}"

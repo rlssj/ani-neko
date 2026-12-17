@@ -204,7 +204,7 @@ El menú **Reproduciendo episodio 4 de Frieren** permite ir al **Siguiente**, **
 |---|---|
 | `-c`, `--continue` | Elige una serie del historial, ordenado por fecha, y vuelve al episodio y minuto guardados. `-c frieren` filtra por título. |
 | `-d`, `--download` | Descarga desde Miruro en MKV con una pista de subtítulos en español que puedes desactivar. |
-| `-D`, `--delete` | Borra todo el historial **sin confirmación**. |
+| `-D`, `--delete` | Vacía el historial **sin confirmación**. Conserva el antiguo `history.db` e impide que se vuelva a importar. |
 | `-l`, `--logview` | Muestra serie, episodio, minuto y fecha del historial local. |
 | `-s`, `--sin-subs` | Usa el vídeo japonés de Miruro sin subtítulos, también con `-d`. |
 | `-S N`, `--select-nth N` | Elige el resultado N del catálogo o del historial. El primero es el 1. |
@@ -224,6 +224,7 @@ El menú **Reproduciendo episodio 4 de Frieren** permite ir al **Siguiente**, **
 - **Catálogo y reproducción.** AnimeAV1 muestra las temporadas disponibles y proporciona el vídeo japonés con subtítulos en español integrados. Si solo hay doblaje, se omite. `--dub` no está disponible.
 - **Descargas.** Miruro proporciona el vídeo, el audio y los subtítulos por separado. Sin `-s`, si falta una pista española completa, la descarga falla. Los archivos se guardan en `Descargas/ani-neko/<serie>`. Cada versión con y sin subtítulos tiene su propio nombre. Se omiten los archivos existentes. Las descargas no cambian el historial.
 - **Historial.** Se conserva `~/ani-es/history.json` con `last_cap`, `progress` y `updated`. mpv registra la posición al cerrar. Con IINA depende de que su proceso termine y cargue el script de mpv. Para intervalos en macOS se prefiere mpv si está instalado y no has elegido reproductor. VLC puede empezar en un minuto guardado, pero no comunica la posición final.
+- **Historial antiguo.** Si existe `~/ani-es/history.db` y Python dispone de `sqlite3`, se importan una sola vez las series que faltan en el JSON. La base original queda intacta.
 - **Marcas.** Cuando [AniSkip](https://aniskip.com) tiene los tiempos, el modo integrado añade capítulos en mpv e IINA. En mpv, Mayús+T activa o desactiva el salto integrado.
 - **Compatibilidad.** En macOS se busca IINA, mpv o VLC. En Linux se usa mpv o VLC. En WSL se reconoce también el reproductor de Windows. En Termux se intenta abrir mpv para Android o VLC con `-v`. Android puede perder las cabeceras, el audio externo y el control del fin del episodio. Algunos servidores necesitan cabeceras que VLC no admite.
 

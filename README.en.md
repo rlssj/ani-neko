@@ -74,7 +74,7 @@ The **Reproduciendo episodio…** menu offers **Siguiente** (next), **Repetir** 
 |---|---|
 | `-c`, `--continue` | Pick a series from recent history and resume the saved episode and position. Use `-c frieren` to filter by title. |
 | `-d`, `--download` | Download an MKV from Miruro with selectable Spanish subtitles. |
-| `-D`, `--delete` | Clear all history **without confirmation**. |
+| `-D`, `--delete` | Clear history **without confirmation**. Keeps the old `history.db` and prevents it from being imported again. |
 | `-l`, `--logview` | List titles, episodes, playback positions and dates. |
 | `-s`, `--sin-subs` | Watch or download Japanese video from Miruro without subtitles. |
 | `-S N`, `--select-nth N` | Pick result N from search or history, starting at 1. |
@@ -94,6 +94,8 @@ The **Reproduciendo episodio…** menu offers **Siguiente** (next), **Repetir** 
 AnimeAV1 provides the catalog and Japanese video with embedded Spanish subtitles. Dubbed episodes are excluded. Both `-d` and `-s` use Miruro. Downloads require a full Spanish subtitle track unless you specify `-s`. Files go to `Downloads/ani-neko/<series>`. Subtitled and subtitle-free files have different names. Existing files are skipped. Downloads never advance watch history.
 
 The existing `~/ani-es/history.json` keeps `last_cap`, `progress` and `updated`. mpv saves the position when it closes. IINA depends on its mpv script and application exit. For ranges, macOS prefers mpv when installed unless you choose a player. VLC accepts a saved position but does not report where you stopped. With built-in [AniSkip](https://aniskip.com) markers, Shift+T toggles skipping in mpv.
+
+If `~/ani-es/history.db` exists and Python has the `sqlite3` module, ani-neko imports missing titles into the JSON file once. The original database stays intact.
 
 macOS looks for IINA, mpv or VLC. Linux supports mpv or VLC. WSL also recognizes Windows players. Termux can launch mpv for Android or VLC (`-v`), with limited support for headers, separate audio and sequential playback. Some servers require headers VLC cannot send.
 

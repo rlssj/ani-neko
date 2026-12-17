@@ -766,7 +766,13 @@ ffmpeg_download() {
             input=()
             show=""
         elif [[ -z "$expected" ]]; then
-            list="$(curl -fsL -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$video")" || continue
+            list="$(curl -fsL -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$video" | tr -d '\r')" || continue
+            # Lista maestra sin resoluciones: la duración sale de su primera variante.
+            if grep -q '^#EXT-X-STREAM-INF' <<< "$list"; then
+                list="$("$PYTHON" -c 'import sys, urllib.parse as u; print(u.urljoin(*sys.argv[1:]))' \
+                    "$video" "$(grep -v '^#' <<< "$list" | grep -m 1 .)")" &&
+                    list="$(curl -fsL -A "$DL_UA" "${DL_H[@]}" --max-time 30 "$list" | tr -d '\r')" || continue
+            fi
             expected="$(extinf_sum <<< "$list")"
         fi
         # Trozos con extensiones falsas (.html, .jpeg...).
@@ -780,6 +786,8 @@ ffmpeg_download() {
             args+=("${input[@]}" -i "$src_a"); maps+=(-map 1:a:0); n=2
         else
             n="$(muxed_audio "${input[@]}" -i "$src_v")" || continue
+            n="${n//$'\r'/}"
+            [[ "$n" =~ ^[0-9]+$ ]] || continue
             maps+=(-map "0:a:$n")
             n=1
         fi
@@ -881,20 +889,28 @@ PY
     return 1
 }
 
-# Bloqueo con mkdir (atómico también en Git Bash). Si otro proceso lo dejó
-# colgado más de 5 s, se toma igualmente.
+# Bloqueo con mkdir (atómico también en Git Bash) y el PID de quien lo tiene.
+# Solo se recupera si ese proceso ya no existe; si sigue vivo, no se escribe.
+HISTORY_LOCK=""
 lock_history() {
-    local i
+    local i pid
+    HISTORY_LOCK="$HISTORY_DIR/.ani-neko.lock"
     for i in {1..50}; do
-        mkdir "$HISTORY_DIR/.lock" 2>/dev/null && return 0
+        if mkdir "$HISTORY_LOCK" 2>/dev/null; then
+            echo "$BASHPID" > "$HISTORY_LOCK/pid" && return 0
+            rmdir "$HISTORY_LOCK" 2>/dev/null; return 1
+        fi
         sleep 0.1
     done
-    rm -rf "$HISTORY_DIR/.lock"
-    mkdir "$HISTORY_DIR/.lock" 2>/dev/null
+    pid="$(cat "$HISTORY_LOCK/pid" 2>/dev/null)"
+    [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null || return 1
+    rm -f "$HISTORY_LOCK/pid" && rmdir "$HISTORY_LOCK" 2>/dev/null &&
+        mkdir "$HISTORY_LOCK" 2>/dev/null && echo "$BASHPID" > "$HISTORY_LOCK/pid"
 }
 
 unlock_history() {
-    rmdir "$HISTORY_DIR/.lock" 2>/dev/null
+    [[ "$(cat "$HISTORY_LOCK/pid" 2>/dev/null)" == "$BASHPID" ]] || return 0
+    rm -f "$HISTORY_LOCK/pid" && rmdir "$HISTORY_LOCK" 2>/dev/null
 }
 
 history_query() {
@@ -904,7 +920,7 @@ history_query() {
 # Escribir en el mismo directorio y sustituir solo si jq produjo JSON válido.
 save_history() {
     local tmp rc=1
-    lock_history
+    lock_history || { echo "No se pudo guardar el historial: otro ani-neko lo está usando." >&2; return 1; }
     tmp="$(mktemp "$HISTORY_DIR/.history.XXXXXX")" || { unlock_history; return 1; }
     # resume/restore solo tocan la entrada si sigue siendo la que marcó este episodio.
     if jq --arg anime "$titulo_elegido" --arg cap "$ep" --arg pos "$1" --argjson stamp "$stamp" --arg mode "$2" \
@@ -1197,7 +1213,7 @@ OLD_DB="$HISTORY_DIR/history.db"
 DB_IMPORTED="$HISTORY_DIR/.history.db.imported"
 need jq
 mkdir -p "$HISTORY_DIR" || die "No se pudo abrir la carpeta del historial."
-lock_history
+lock_history || die "Otro ani-neko está usando el historial. Inténtalo de nuevo."
 if [[ "$MODE" == delete || ! -e "$HISTORY_FILE" ]]; then
     echo '{}' > "$HISTORY_FILE" || { unlock_history; die "No se pudo escribir el historial."; }
     if [[ "$MODE" == delete ]]; then

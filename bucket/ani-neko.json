@@ -1,31 +1,31 @@
 {
-  "version": "5.0.0",
-  "description": "Ver y descargar anime en japonés con subtítulos en español desde la terminal.",
-  "homepage": "https://github.com/rlssj/ani-neko",
-  "license": "MIT",
-  "depends": [
-    "git",
-    "fzf",
-    "jq",
-    "python",
-    "ffmpeg",
-    "extras/mpv"
-  ],
-  "url": "https://raw.githubusercontent.com/rlssj/ani-neko/v5.0.0/ani-neko",
-  "hash": "6d594ee1ad7991794d7c1049227dd7eb4b6c310c3fd46ce93bf1157bf641af05",
-  "bin": "ani-neko",
-  "post_install": [
-    "# El atajo .cmd de Scoop llama a 'bash', que puede ser el de WSL. Se apunta al bash de Git for Windows.",
-    "$bash = \"$(appdir 'git' $global)\\current\\bin\\bash.exe\"",
-    "if (!(Test-Path $bash)) { $bash = \"$env:ProgramFiles\\Git\\bin\\bash.exe\" }",
-    "if (Test-Path $bash) { Set-Content -Path \"$(shimdir $global)\\ani-neko.cmd\" -Value \"@`\"$bash`\" `\"$dir\\ani-neko`\" %*\" -Encoding Ascii }"
-  ],
-  "notes": [
-    "Ejecuta 'ani-neko' en PowerShell, Windows Terminal o Git Bash.",
-    "Si usas la ventana de Git Bash (mintty) y fzf se queda parado, usa Windows Terminal."
-  ],
-  "checkver": "github",
-  "autoupdate": {
-    "url": "https://raw.githubusercontent.com/rlssj/ani-neko/v$version/ani-neko"
-  }
+    "version": "5.0.0",
+    "description": "Ver y descargar anime en japonés con subtítulos en español desde la terminal.",
+    "homepage": "https://github.com/rlssj/ani-neko",
+    "license": "MIT",
+    "depends": [
+        "git",
+        "fzf",
+        "jq",
+        "python",
+        "ffmpeg",
+        "extras/mpv"
+    ],
+    "url": "https://raw.githubusercontent.com/rlssj/ani-neko/v5.0.0/ani-neko",
+    "hash": "bf87028364fcb5ea7b298501792d6b54c5e948b3e7fd6740edf391730a0d18bb",
+    "bin": "ani-neko",
+    "post_install": [
+        "# El atajo .cmd de Scoop llama a 'bash', que puede ser el de WSL. Se apunta al bash de Git for Windows.",
+        "$bash = \"$(appdir 'git' $global)\\current\\bin\\bash.exe\"",
+        "if (!(Test-Path $bash)) { $bash = \"$env:ProgramFiles\\Git\\bin\\bash.exe\" }",
+        "if (Test-Path $bash) { Set-Content -Path \"$(shimdir $global)\\ani-neko.cmd\" -Value \"@`\"$bash`\" `\"$dir\\ani-neko`\" %*\" -Encoding Ascii }"
+    ],
+    "notes": [
+        "Ejecuta 'ani-neko' en PowerShell, Windows Terminal o Git Bash.",
+        "Si usas la ventana de Git Bash (mintty) y fzf se queda parado, usa Windows Terminal."
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "url": "https://raw.githubusercontent.com/rlssj/ani-neko/v$version/ani-neko"
+    }
 }
